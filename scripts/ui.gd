@@ -43,6 +43,7 @@ var build_buttons := {}
 var top_bar: PanelContainer
 var guide_box: HBoxContainer
 var guide_label: Label
+var guide_arrow_ui: Control
 var joy_hint: Control
 
 
@@ -127,10 +128,19 @@ func _ready() -> void:
 	gp.add_theme_stylebox_override("panel", _sb(Color(0.08, 0.09, 0.07, 0.75), 12))
 	gp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	guide_box.add_child(gp)
+	var gh := HBoxContainer.new()
+	gh.add_theme_constant_override("separation", 10)
+	gh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gp.add_child(gh)
+	guide_arrow_ui = _GuideArrow.new()
+	guide_arrow_ui.custom_minimum_size = Vector2(44, 44)
+	guide_arrow_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gh.add_child(guide_arrow_ui)
 	guide_label = Label.new()
 	guide_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.4))
 	guide_label.add_theme_font_size_override("font_size", 18)
-	gp.add_child(guide_label)
+	guide_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	gh.add_child(guide_label)
 	var go := _btn("Y aller", func(): action.emit("goto", ""), Vector2(120, 52))
 	go.add_theme_stylebox_override("normal", _sb(Color(0.45, 0.38, 0.12, 0.92), 12))
 	guide_box.add_child(go)
@@ -406,6 +416,11 @@ func set_guide(text: String) -> void:
 	guide_label.text = text
 
 
+func set_guide_angle(a: float) -> void:
+	guide_arrow_ui.angle = a
+	guide_arrow_ui.queue_redraw()
+
+
 func show_joy_hint(v: bool) -> void:
 	var touch := DisplayServer.is_touchscreen_available()
 	joy_hint.visible = v and touch and not popup_visible() and not sel_panel.visible
@@ -481,6 +496,10 @@ func bottom_assault() -> void:
 	clear_bottom()
 	speed_btn = _btn("Vitesse x2", func(): action.emit("speed", ""), Vector2(180, 64))
 	speed_btn.toggle_mode = true
+	var vc := _btn("Voir le combat", func(): action.emit("combat", ""), Vector2(200, 64))
+	vc.add_theme_stylebox_override("normal", _sb(Color(0.55, 0.16, 0.12, 0.92), 12))
+	bottom.add_child(vc)
+	bottom.add_child(_btn("Ennemi suivant", func(): action.emit("combat_next", ""), Vector2(190, 64)))
 	bottom.add_child(speed_btn)
 
 
@@ -583,6 +602,18 @@ class _Joystick extends Control:
 		draw_circle(ui.joy_origin, 72.0, Color(1, 1, 1, 0.12))
 		draw_arc(ui.joy_origin, 72.0, 0.0, TAU, 40, Color(1, 1, 1, 0.5), 3.0)
 		draw_circle(ui.joy_origin + ui.joy_knob, 32.0, Color(1, 1, 1, 0.45))
+
+
+class _GuideArrow extends Control:
+	var angle := 0.0
+	func _draw() -> void:
+		var c := size * 0.5
+		draw_circle(c, 21.0, Color(1.0, 0.82, 0.2, 0.18))
+		var pts := PackedVector2Array([Vector2(0, -19), Vector2(12, -3), Vector2(4.5, -3), Vector2(4.5, 17), Vector2(-4.5, 17), Vector2(-4.5, -3), Vector2(-12, -3)])
+		var out := PackedVector2Array()
+		for p in pts:
+			out.append(c + p.rotated(angle))
+		draw_colored_polygon(out, Color(1.0, 0.82, 0.2))
 
 
 class _JoyHint extends Control:

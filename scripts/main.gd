@@ -250,6 +250,13 @@ func _set_cam(mode: String) -> void:
 		map_focus = Vector2(cmd.position.x, cmd.position.z)
 		if ghost:
 			map_focus = Vector2(ghost.position.x, ghost.position.z)
+	if mode == "combat":
+		var e = _combat_target()
+		if e == null:
+			ui.show_toast("Aucun ennemi en vue pour l'instant.")
+			return
+		if cam_mode != "combat":
+			combat_focus = e.position
 	if mode == "jum":
 		bino_pitch = 0.0
 		ui.show_toast("Jumelles : vous voyez ce que verrait un ouvrage placé ici.")
@@ -259,7 +266,7 @@ func _set_cam(mode: String) -> void:
 	ui.set_cam(mode)
 	cmd.set_marker(mode == "carte")
 	for o in ouvrages:
-		o.set_label(mode == "carte")
+		o.set_label(mode == "carte" or mode == "combat")
 	ui.show_crosshair(mode == "carte" and ghost != null)
 
 
@@ -287,6 +294,14 @@ func _update_camera(delta: float) -> void:
 			look = eye + Vector3(0, 0, -1).rotated(Vector3.RIGHT, bino_pitch).rotated(Vector3.UP, yaw)
 			fov = bino_fov
 			smooth = 1.0
+		"combat":
+			var e = _combat_target()
+			if e != null:
+				combat_focus = combat_focus.lerp(e.position, 1.0 - exp(-delta * 4.0))
+			var cp: Vector3 = combat_focus + Vector3(0, 1.5, 0)
+			target = cp + Vector3(0, 0, combat_dist).rotated(Vector3.RIGHT, -0.55).rotated(Vector3.UP, yaw)
+			target.y = max(target.y, terrain.height_at(target.x, target.z) + 3.0)
+			look = cp
 		"carte":
 			var piv := Vector3(map_focus.x, terrain.height_at(map_focus.x, map_focus.y), map_focus.y)
 			target = piv + Vector3(0, map_height, map_height * 0.42).rotated(Vector3.UP, yaw)
@@ -311,6 +326,8 @@ func _drag(rel: Vector2) -> void:
 		"jum":
 			yaw -= rel.x * 0.0025 * bino_fov / 24.0
 			bino_pitch = clamp(bino_pitch - rel.y * 0.0025 * bino_fov / 24.0, -0.7, 0.5)
+		"combat":
+			yaw -= rel.x * 0.006
 		"carte":
 			var k := map_height * 0.0028
 			var right := Vector2(cos(yaw), -sin(yaw))
@@ -327,6 +344,8 @@ func _zoom(f: float) -> void:
 			bino_fov = clamp(bino_fov * f, 8.0, 60.0)
 		"carte":
 			map_height = clamp(map_height * f, 40.0, 420.0)
+		"combat":
+			combat_dist = clamp(combat_dist * f, 12.0, 160.0)
 
 
 # ================================================================ entrées tactiles / souris
@@ -462,7 +481,7 @@ func _on_tap(pos: Vector2) -> void:
 				bd = d
 				best = o
 		_select(best)
-	if best == null and cam_mode != "jum" and phase != Phase.TITRE and phase != Phase.FIN:
+	if best == null and cam_mode != "jum" and cam_mode != "combat" and phase != Phase.TITRE and phase != Phase.FIN:
 		_walk_to(Vector2(p.x, p.z))
 
 
@@ -470,7 +489,7 @@ func _on_tap(pos: Vector2) -> void:
 
 var walk_target = null
 var walk_marker: MeshInstance3D
-var guide_arrow: MeshInstance3D
+var guide_arrow: Node3D
 var guide_t := 0.0
 var guide_target = null
 
@@ -517,18 +536,27 @@ func _next_poi():
 
 func _update_guide(delta: float) -> void:
 	if guide_arrow == null:
-		guide_arrow = MeshInstance3D.new()
-		var c := CylinderMesh.new()
-		c.top_radius = 0.0
-		c.bottom_radius = 0.45
-		c.height = 1.3
-		c.radial_segments = 8
-		guide_arrow.mesh = c
+		guide_arrow = Node3D.new()
 		var m := StandardMaterial3D.new()
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.albedo_color = Color(1.0, 0.82, 0.2)
-		guide_arrow.material_override = m
-		guide_arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		m.albedo_color = Color(1.0, 0.82, 0.15)
+		var shaft := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.7, 0.12, 2.6)
+		shaft.mesh = bm
+		shaft.material_override = m
+		shaft.position = Vector3(0, 0, 0.3)
+		guide_arrow.add_child(shaft)
+		var head := MeshInstance3D.new()
+		var pm := PrismMesh.new()
+		pm.size = Vector3(2.0, 1.6, 0.12)
+		head.mesh = pm
+		head.material_override = m
+		head.rotation.x = -PI * 0.5
+		head.position = Vector3(0, 0, -1.8)
+		guide_arrow.add_child(head)
+		for c in guide_arrow.get_children():
+			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(guide_arrow)
 	guide_t -= delta
 	var show := phase == Phase.RECO and cam_mode != "jum"
@@ -543,8 +571,12 @@ func _update_guide(delta: float) -> void:
 	guide_target = poi[1]
 	var me := Vector2(cmd.position.x, cmd.position.z)
 	var dir: Vector2 = (poi[1] - me).normalized()
-	guide_arrow.position = cmd.position + Vector3(dir.x * 1.8, 2.9 + 0.1 * sin(Time.get_ticks_msec() * 0.005), dir.y * 1.8)
-	guide_arrow.basis = Basis.looking_at(Vector3(dir.x, 0, dir.y)) * Basis(Vector3.RIGHT, -PI * 0.5)
+	var pulse := 0.4 * sin(Time.get_ticks_msec() * 0.006)
+	var ap := me + dir * (4.5 + pulse)
+	guide_arrow.position = Vector3(ap.x, terrain.walk_height(ap.x, ap.y) + 0.35, ap.y)
+	guide_arrow.basis = Basis.looking_at(Vector3(dir.x, 0, dir.y))
+	var rel := wrapf(atan2(-dir.x, -dir.y) - yaw, -PI, PI)
+	ui.set_guide_angle(-rel)
 	if guide_t <= 0.0:
 		guide_t = 0.3
 		var f: Dictionary = D.FICHES[poi[0]]
@@ -602,6 +634,10 @@ func _on_action(name: String, arg: String) -> void:
 			_select(null)
 		"assault":
 			_start_assault()
+		"combat":
+			_set_cam("combat")
+		"combat_next":
+			_next_combat()
 		"speed":
 			speed_mult = 2.0 if speed_mult < 1.5 else 1.0
 		"next":
@@ -937,11 +973,74 @@ func _start_assault() -> void:
 		o.cooldown = randf() * 0.5
 
 
+var combat_idx := 0
+var combat_ref = null
+var combat_focus := Vector3.ZERO
+var combat_dist := 45.0
+var _marker_tex: ImageTexture
+
+
+func _alive_sorted() -> Array:
+	var list: Array = []
+	for e in enemies:
+		if not e.dead and not e.arrived and is_instance_valid(e):
+			list.append(e)
+	list.sort_custom(func(a, b): return a.seg > b.seg)
+	return list
+
+
+func _combat_target():
+	if combat_ref != null and is_instance_valid(combat_ref) and not combat_ref.dead and not combat_ref.arrived:
+		return combat_ref
+	var list := _alive_sorted()
+	if list.is_empty():
+		combat_ref = null
+		return null
+	combat_ref = list[0]
+	return combat_ref
+
+
+func _next_combat() -> void:
+	var list := _alive_sorted()
+	if list.is_empty():
+		ui.show_toast("Aucun ennemi en vue pour l'instant.")
+		return
+	combat_idx = (combat_idx + 1) % list.size()
+	combat_ref = list[combat_idx]
+	if cam_mode != "combat":
+		_set_cam("combat")
+	ui.show_toast("Vous observez : %s sur %s" % [D.ENNEMIS[combat_ref.kind]["nom"], D.ITINERAIRES[combat_ref.route_name]], 2.5)
+
+
+func _marker_texture() -> ImageTexture:
+	if _marker_tex == null:
+		var img := Image.create(48, 48, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0, 0, 0, 0))
+		for y in 48:
+			var half := int((48 - y) * 0.5)
+			for x in range(24 - half, 24 + half):
+				var edge := y < 3 or x < 24 - half + 3 or x >= 24 + half - 3
+				img.set_pixel(x, y, Color(0.1, 0, 0, 1) if edge else Color(0.95, 0.15, 0.1, 1))
+		_marker_tex = ImageTexture.create_from_image(img)
+	return _marker_tex
+
+
 func _spawn(kind: String, route: String, lat: float) -> void:
 	var e = EnemyScript.new()
 	add_child(e)
 	e.setup(terrain, kind, route, lat)
 	enemies.append(e)
+	var sp := Sprite3D.new()
+	sp.texture = _marker_texture()
+	sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sp.no_depth_test = true
+	sp.fixed_size = true
+	sp.pixel_size = 0.0006
+	sp.position.y = 8.0 if kind == "inf" else 9.0
+	sp.name = "Repere"
+	e.add_child(sp)
+	if cam_mode == "cmd" and enemies.size() == 1 and not ui.popup_visible():
+		ui.show_toast("L'ennemi arrive ! Touchez « Voir le combat » pour l'observer.", 4.0)
 	stats["count_route"][route] = stats["count_route"].get(route, 0) + 1
 
 
@@ -1049,6 +1148,8 @@ func _assaut_step(delta: float) -> void:
 		if e.dead:
 			if not e.has_meta("t_dead"):
 				e.set_meta("t_dead", 0.0)
+				if e.has_node("Repere"):
+					e.get_node("Repere").visible = false
 				stats["tues"] += 1
 				credits += int(D.ENNEMIS[e.kind]["prime"])
 				_refresh_top()
@@ -1230,6 +1331,8 @@ func _update_fx(delta: float) -> void:
 # ================================================================ bilans
 
 func _end_wave() -> void:
+	if cam_mode == "combat":
+		_set_cam("cmd")
 	phase = Phase.BILAN
 	_refresh_top()
 	ui.clear_bottom()
@@ -1388,6 +1491,16 @@ func _debug_setup(scenario: String) -> void:
 			while phase == Phase.ASSAUT and k < 20000:
 				_assaut_step(1.0 / 20.0)
 				k += 1
+		"combat":
+			_debug_setup("assaut")
+			for k in 700:
+				_assaut_step(1.0 / 30.0)
+			_set_cam("combat")
+			cam.global_position = combat_focus + Vector3(0, 40, 40)
+		"guide":
+			_start_game()
+			ui.popup_center.visible = false
+			yaw = 1.0
 		"assaut2":
 			_debug_setup("assaut")
 			for k in 900:
@@ -1418,5 +1531,5 @@ func _physics_process(_d: float) -> void:
 	if _shot_frames == 90:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(_shot_path)
-		print("SHOT ", _shot_path, " cmd=", cmd.position, " fuites=", fuites, " stats=", stats)
+		print("SHOT ", _shot_path, " yaw=", yaw, " arrow=", ui.guide_arrow_ui.angle, " camfwd=", -cam.global_transform.basis.z, " cmd=", cmd.position, " fuites=", fuites, " stats=", stats)
 		get_tree().quit()
