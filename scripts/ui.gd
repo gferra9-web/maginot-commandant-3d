@@ -2,6 +2,7 @@ extends CanvasLayer
 ## Interface tactile : barres, boutons de construction, fiches, carnet, joystick.
 
 const D = preload("res://scripts/data.gd")
+const N = preload("res://scripts/niveaux.gd")
 
 signal area_input(ev: InputEvent)
 signal action(name: String, arg: String)
@@ -52,6 +53,10 @@ var guide_box: HBoxContainer
 var guide_label: Label
 var guide_arrow_ui: Control
 var joy_hint: Control
+var camp_panel: PanelContainer
+var camp_title: Label
+var camp_list: VBoxContainer
+var camp_root: Control
 
 
 func _ready() -> void:
@@ -336,6 +341,7 @@ func _ready() -> void:
 	cv.add_child(close)
 
 	_build_title(root)
+	_build_campagne(root)
 
 
 func _build_title(root: Control) -> void:
@@ -389,6 +395,107 @@ func _build_title(root: Control) -> void:
 	h.add_theme_color_override("font_outline_color", Color(0.1, 0.1, 0.08))
 	h.add_theme_constant_override("outline_size", 6)
 	box.add_child(h)
+
+
+func _build_campagne(root: Control) -> void:
+	camp_root = root
+	camp_panel = PanelContainer.new()
+	camp_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	camp_panel.offset_left = 24
+	camp_panel.offset_right = -24
+	camp_panel.offset_top = 24
+	camp_panel.offset_bottom = -24
+	camp_panel.add_theme_stylebox_override("panel", _sb(Color(0.93, 0.89, 0.78, 0.98), 16, Color(0.35, 0.28, 0.18)))
+	camp_panel.visible = false
+	root.add_child(camp_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	camp_panel.add_child(v)
+	camp_title = Label.new()
+	camp_title.add_theme_color_override("font_color", Color(0.25, 0.18, 0.1))
+	camp_title.add_theme_font_size_override("font_size", 26)
+	camp_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(camp_title)
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	camp_list = VBoxContainer.new()
+	camp_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	camp_list.add_theme_constant_override("separation", 8)
+	sc.add_child(camp_list)
+
+
+func _camp_clear(title: String) -> void:
+	for c in camp_list.get_children():
+		c.queue_free()
+	camp_title.text = title
+	camp_panel.visible = true
+	title_screen.visible = false
+
+
+func _dark_label(text: String, size := 18) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_color_override("font_color", Color(0.2, 0.15, 0.1))
+	l.add_theme_font_size_override("font_size", size)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return l
+
+
+## Écran de campagne : les 11 secteurs, débloqués l'un après l'autre.
+func show_campagne() -> void:
+	var tot := 0
+	for e in Campagne.etoiles:
+		tot += int(e)
+	_camp_clear("Campagne de 1940 - %d/%d étoiles - %d à dépenser" % [tot, N.NIVEAUX.size() * 3, Campagne.points])
+	for i in N.NIVEAUX.size():
+		var nv: Dictionary = N.NIVEAUX[i]
+		var ok: bool = Campagne.debloque(i)
+		var e: int = Campagne.etoiles[i]
+		var t := "%d. %s\n%s   %s" % [i + 1, nv["nom"], nv["notion"], ("★".repeat(e) + "☆".repeat(3 - e)) if ok else "verrouillé"]
+		var b := _btn(t, func(): action.emit("niveau", str(i)), Vector2(0, 72))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 19)
+		b.disabled = not ok
+		if ok and e == 0:
+			b.add_theme_stylebox_override("normal", _sb(Color(0.45, 0.30, 0.10, 0.95), 12))
+		camp_list.add_child(b)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 10)
+	row.add_theme_constant_override("v_separation", 10)
+	camp_list.add_child(row)
+	row.add_child(_btn("Arsenal (%d ★)" % Campagne.points, func(): action.emit("arsenal", ""), Vector2(220, 60)))
+	row.add_child(_btn("Carnet", func(): action.emit("carnet", ""), Vector2(160, 60)))
+
+
+func show_arsenal() -> void:
+	_camp_clear("Arsenal de modernisation - %d étoile(s) à dépenser" % Campagne.points)
+	camp_list.add_child(_dark_label("Chaque étoile gagnée dans un secteur s'échange ici contre une amélioration définitive, valable pour toute la campagne."))
+	for k in N.ARSENAL:
+		var it: Dictionary = N.ARSENAL[k]
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 10)
+		var l := _dark_label("%s\n%s" % [it["nom"], it["texte"]], 17)
+		h.add_child(l)
+		var b: Button
+		if Campagne.a(k):
+			b = _btn("Acquis", func(): pass, Vector2(130, 60))
+			b.disabled = true
+		else:
+			b = _btn("%d ★" % it["cout"], func(): action.emit("acheter", k), Vector2(130, 60))
+			b.disabled = Campagne.points < int(it["cout"])
+		h.add_child(b)
+		camp_list.add_child(h)
+	var back := _btn("Retour à la campagne", func(): show_campagne(), Vector2(280, 60))
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	camp_list.add_child(back)
+
+
+func hide_campagne() -> void:
+	camp_panel.visible = false
 
 
 func _make_theme() -> void:
@@ -509,8 +616,9 @@ func set_portrait(p: bool) -> void:
 		legend.offset_top = 64
 		legend.offset_bottom = 64
 	legend.offset_left = 8
-	# barre du bas : deux lignes possibles
+	# barre du bas : hauteur selon le nombre de lignes
 	bottom_scroll.offset_top = -180 if p else -92
+	_fit_bottom.call_deferred()
 	# barre de placement
 	place_bar.offset_left = -312 if p else -330
 	place_bar.offset_right = 312 if p else 330
@@ -570,21 +678,58 @@ func bottom_recon(visited: int, total: int) -> void:
 	clear_bottom()
 	var b := _btn("Fortifier le secteur  (%d/%d points reconnus)" % [visited, total], func(): action.emit("to_fortify", ""), Vector2(420, 72))
 	bottom.add_child(b)
+	_fit_bottom()
 
 
-func bottom_fortify(credits: int) -> void:
+func bottom_fortify(credits: int, liste: Array = [], extras: Array = []) -> void:
 	clear_bottom()
 	for k in D.ORDRE_OUVRAGES:
+		if not liste.is_empty() and not liste.has(k):
+			continue
 		var spec: Dictionary = D.OUVRAGES[k]
 		var b := _btn("%s\n%d cr." % [spec["court"], spec["cout"]], func(): action.emit("build", k), Vector2(128, 76))
 		b.add_theme_font_size_override("font_size", 17)
 		b.disabled = credits < int(spec["cout"])
 		build_buttons[k] = b
 		bottom.add_child(b)
+	for ex in extras:
+		var eb := _btn(ex[1], func(): action.emit("pont", ex[0]), Vector2(150, 76))
+		eb.add_theme_font_size_override("font_size", 15)
+		eb.add_theme_stylebox_override("normal", _sb(Color(0.45, 0.32, 0.12, 0.92), 12))
+		bottom.add_child(eb)
 	var go := _btn("Lancer\nl'assaut", func(): action.emit("assault", ""), Vector2(130, 76))
 	go.add_theme_stylebox_override("normal", _sb(Color(0.55, 0.16, 0.12, 0.92), 12))
 	go.add_theme_font_size_override("font_size", 18)
 	bottom.add_child(go)
+	_fit_bottom()
+
+
+## Ajuste la hauteur de la barre du bas au nombre de lignes de boutons.
+func _fit_bottom() -> void:
+	var kids: Array = []
+	for c in bottom.get_children():
+		if is_instance_valid(c) and not c.is_queued_for_deletion():
+			kids.append(c)
+	var n := kids.size()
+	if n == 0:
+		return
+	var many := n > 8
+	var bw := 0.0
+	var bh := 0.0
+	for c in kids:
+		if many:
+			c.custom_minimum_size = Vector2(124.0 if c.text.begins_with("Faire") else 104.0, 66.0)
+			c.add_theme_font_size_override("font_size", 15)
+		bw = max(bw, c.custom_minimum_size.x)
+		bh = max(bh, c.custom_minimum_size.y)
+	var vs := get_viewport().get_visible_rect().size
+	var per_row: int = max(1, int((vs.x - 16.0 + 8.0) / (bw + 8.0)))
+	var rows: int = int(ceil(float(n) / per_row))
+	var h: float = rows * (bh + 8.0) + 6.0
+	bottom_scroll.offset_top = -h - 6.0
+	if portrait:
+		legend.offset_bottom = -h - 20.0
+		legend.offset_top = legend.offset_bottom - 130.0
 
 
 func refresh_build(credits: int) -> void:
@@ -592,7 +737,7 @@ func refresh_build(credits: int) -> void:
 		build_buttons[k].disabled = credits < int(D.OUVRAGES[k]["cout"])
 
 
-func bottom_assault() -> void:
+func bottom_assault(contre := false) -> void:
 	clear_bottom()
 	speed_btn = _btn("Vitesse x2", func(): action.emit("speed", ""), Vector2(180, 64))
 	speed_btn.toggle_mode = true
@@ -600,7 +745,12 @@ func bottom_assault() -> void:
 	vc.add_theme_stylebox_override("normal", _sb(Color(0.55, 0.16, 0.12, 0.92), 12))
 	bottom.add_child(vc)
 	bottom.add_child(_btn("Ennemi suivant", func(): action.emit("combat_next", ""), Vector2(190, 64)))
+	if contre:
+		var cb := _btn("Contre-attaque", func(): action.emit("contre", ""), Vector2(200, 64))
+		cb.add_theme_stylebox_override("normal", _sb(Color(0.20, 0.30, 0.55, 0.92), 12))
+		bottom.add_child(cb)
 	bottom.add_child(speed_btn)
+	_fit_bottom()
 
 
 func show_placement(v: bool) -> void:
@@ -628,7 +778,15 @@ func show_selection(o, can_rotate := false) -> void:
 	if o.is_obstacle():
 		t = o.spec["desc"]
 	else:
-		t = "Intégrité : %d / %d\nPortée : %d m - champ de tir : %d°\n%s" % [o.hp, o.hp_max, o.spec["portee"], o.spec["arc"], "Camouflé" if o.camo else "Non camouflé"]
+		if o.is_support():
+			t = "Intégrité : %d / %d\nRayon d'action : %d m\n%s" % [o.hp, o.hp_max, o.portee, "Camouflé" if o.camo else "Non camouflé"]
+		else:
+			t = "Intégrité : %d / %d\nPortée : %d m - champ de tir : %d°\n%s" % [o.hp, o.hp_max, o.portee, o.spec.get("arc", 360), "Camouflé" if o.camo else "Non camouflé"]
+		if o.ammo_max > 0.0:
+			t += "\nMunitions : %d / %d" % [o.ammo, o.ammo_max]
+		var st: String = o.status_text()
+		if st != "":
+			t += "\nAttention : " + st
 		if o.detruit:
 			t = "Détruit."
 	sel_info.text = t
@@ -641,6 +799,7 @@ func show_popup(title: String, bbcode: String, btn := "Compris", act := "") -> v
 	popup_btn.text = btn
 	popup_action = act
 	popup_center.visible = true
+	popup_center.move_to_front()
 	_fit_popup()
 
 
@@ -678,7 +837,7 @@ func show_carnet(keys: Array) -> void:
 		l.add_theme_color_override("font_color", Color(0.2, 0.15, 0.1))
 		carnet_list.add_child(l)
 	for k in keys:
-		var f: Dictionary = D.FICHES[k]
+		var f: Dictionary = D.fiche(k)
 		var r := RichTextLabel.new()
 		r.bbcode_enabled = true
 		r.fit_content = true
@@ -689,6 +848,7 @@ func show_carnet(keys: Array) -> void:
 		r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		carnet_list.add_child(r)
 	carnet_panel.visible = true
+	carnet_panel.move_to_front()
 
 
 func show_joystick(origin: Vector2, knob: Vector2) -> void:

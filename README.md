@@ -1,13 +1,18 @@
 # Ligne Maginot – Le commandant de secteur (Godot 4.8, 3D)
 
 Jeu pédagogique en 3D : vous êtes le commandant d'un secteur de la ligne Maginot en mai 1940.
-Vous parcourez le terrain à pied, vous lisez le relief, puis vous fortifiez avant de subir quatre vagues d'assaut.
+Vous parcourez le terrain à pied, vous lisez le relief, puis vous fortifiez avant de subir dix vagues d'assaut.
+
+## Campagne
+Onze secteurs, chacun avec sa propre carte 3D et une notion indispensable : relief et angles morts, tirs croisés, appui mutuel, camouflage, munitions, énergie et vivres, observation (brume), génie (ponts, mines), contre-attaque, aviation et DCA, puis une synthèse. Trois itinéraires par carte (route, chemin, champ), épreuves aléatoires cumulées aux vagues 3, 6 et 9, étoiles à dépenser dans l'arsenal de modernisation. La progression est sauvegardée dans le navigateur.
+
+Les niveaux sont décrits dans `scripts/niveaux.gd`, la progression dans `scripts/campagne.gd`.
 
 ## Boucle de jeu
-1. **Reconnaissance** : marchez jusqu'aux fanions tricolores (crête, col, thalweg, forêt, rivière, butte, village). Chaque point ajoute une fiche au carnet.
+1. **Reconnaissance** : marchez jusqu'aux fanions tricolores du secteur. Chaque point ajoute une fiche au carnet.
 2. **Fortification** : choisissez un ouvrage (mitrailleuse, antichar 47, tourelle de 75, observatoire, barbelés, rails), faites-le glisser, pivotez, regardez les couleurs au sol, puis **Valider**.
    - vert : vu par une casemate ; or : tirs croisés ; rouge : angle mort (caché par le relief ou la forêt) ; bleu : observé (guide la tourelle).
-3. **Assaut** : l'ennemi arrive par la route du col, le chemin forestier ou le thalweg. Les ouvrages ne tirent que sur ce qu'ils voient réellement.
+3. **Assaut** : l'ennemi arrive par trois itinéraires. Les ouvrages ne tirent que sur ce qu'ils voient réellement.
 4. **Bilan** : retour d'expérience (distance parcourue sans être vu, percées, ouvrages pris au contact, tourelle muette faute d'observation) et renforts.
 
 ## Contrôles

@@ -2,6 +2,7 @@ extends Node3D
 ## Boucle de jeu : reconnaissance -> fortification -> assaut -> bilan.
 
 const D = preload("res://scripts/data.gd")
+const N = preload("res://scripts/niveaux.gd")
 const TerrainScript = preload("res://scripts/terrain.gd")
 const OuvrageScript = preload("res://scripts/ouvrage.gd")
 const EnemyScript = preload("res://scripts/enemy.gd")
@@ -24,6 +25,14 @@ var fuites := 0
 var vague := 0
 var carnet: Array = []
 var visited := {}
+var lvl: Dictionary
+var regles: Array = []
+var epreuves: Array = []
+var allies: Array = []
+var contre_dispo := false
+var art_timer := 12.0
+var logi_t := 0.0
+var obs_ennemi_pos := Vector3.ZERO
 
 # caméra
 var cam_mode := "titre"
@@ -73,18 +82,29 @@ var sphere_unit := SphereMesh.new()
 
 func _ready() -> void:
 	randomize()
+	lvl = N.NIVEAUX[clampi(Campagne.niveau, 0, N.NIVEAUX.size() - 1)]
+	regles = lvl["regles"]
+	carnet = Campagne.carnet
 	_setup_env()
 	terrain = TerrainScript.new()
 	terrain.name = "Secteur"
 	add_child(terrain)
-	terrain.build()
-	for poi in D.POIS:
+	terrain.build(lvl["terrain"])
+	for poi in lvl["pois"]:
 		terrain.add_flag(poi[0], poi[1])
+	if lvl.has("obs_ennemi"):
+		_build_obs_ennemi(lvl["obs_ennemi"])
+	if regles.has("brouillard"):
+		world_env.fog_density = 0.011
+		world_env.fog_light_color = Color(0.78, 0.80, 0.82)
+		world_env.fog_sky_affect = 0.6
+	credits = int(lvl["credits"]) + (25 if Campagne.a("budget") else 0)
 	cmd = CommanderScript.new()
 	cmd.name = "Commandant"
 	add_child(cmd)
 	cmd.build(terrain)
-	cmd.position = Vector3(-10, 0, 95)
+	var st: Vector2 = lvl["start"]
+	cmd.position = Vector3(st.x, 0, st.y)
 	cmd.snap()
 	cam = Camera3D.new()
 	cam.far = 1400.0
@@ -106,6 +126,57 @@ func _ready() -> void:
 	sphere_unit.rings = 5
 	_refresh_top()
 	ui.set_hud(false)
+	if Campagne.lancer_direct:
+		Campagne.lancer_direct = false
+		ui.hide_title()
+		call_deferred("_start_game")
+
+
+## Poste d'observation ennemi (tour en bois) sur la colline du nord.
+func _build_obs_ennemi(p: Vector3) -> void:
+	var y: float = terrain.height_at(p.x, p.z)
+	obs_ennemi_pos = Vector3(p.x, y + 9.0, p.z)
+	var n := Node3D.new()
+	n.position = Vector3(p.x, y, p.z)
+	add_child(n)
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color(0.35, 0.26, 0.17)
+	for k in 4:
+		var a := k * TAU / 4.0 + PI * 0.25
+		var leg := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.35, 9.0, 0.35)
+		leg.mesh = bm
+		leg.material_override = wood
+		leg.position = Vector3(sin(a) * 1.8, 4.5, cos(a) * 1.8)
+		n.add_child(leg)
+	var top := MeshInstance3D.new()
+	var tb := BoxMesh.new()
+	tb.size = Vector3(4.4, 1.6, 4.4)
+	top.mesh = tb
+	top.material_override = wood
+	top.position.y = 9.4
+	n.add_child(top)
+	var flag := MeshInstance3D.new()
+	var fb := BoxMesh.new()
+	fb.size = Vector3(0.05, 1.0, 1.6)
+	flag.mesh = fb
+	var fm := StandardMaterial3D.new()
+	fm.albedo_color = Color(0.7, 0.1, 0.1)
+	flag.material_override = fm
+	flag.position = Vector3(0, 11.5, 0.8)
+	n.add_child(flag)
+	var lab := Label3D.new()
+	lab.text = "Observateurs ennemis"
+	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lab.no_depth_test = true
+	lab.fixed_size = true
+	lab.pixel_size = 0.0012
+	lab.font_size = 26
+	lab.outline_size = 10
+	lab.modulate = Color(1.0, 0.5, 0.4)
+	lab.position.y = 14.0
+	n.add_child(lab)
 
 
 func _fx_mat(c: Color) -> StandardMaterial3D:
@@ -529,7 +600,7 @@ func _next_poi():
 	var best = null
 	var bd := 1e9
 	var me := Vector2(cmd.position.x, cmd.position.z)
-	for poi in D.POIS:
+	for poi in lvl["pois"]:
 		if visited.has(poi[0]):
 			continue
 		var d: float = me.distance_to(poi[1])
@@ -584,22 +655,25 @@ func _update_guide(delta: float) -> void:
 	ui.set_guide_angle(-rel)
 	if guide_t <= 0.0:
 		guide_t = 0.3
-		var f: Dictionary = D.FICHES[poi[0]]
+		var f: Dictionary = D.fiche(poi[0])
 		ui.set_guide("Prochain point : %s - %d m" % [f["titre"], me.distance_to(poi[1])])
 
 
 func _select(o) -> void:
+	if selected != null and is_instance_valid(selected):
+		selected.show_ring(false)
 	selected = o
 	ui.show_selection(o, phase == Phase.FORTIF)
 	_refresh_sectors()
 	overlay_dirty = true
-	if o != null and not o.is_obstacle() and view_seul:
+	if o != null:
+		o.show_ring(true)
+	if o != null and not o.is_obstacle() and not o.is_support() and view_seul:
 		if not overlay_on:
 			_toggle_overlay()
 		ui.show_toast("Champ de tir de %s affiché seul." % o.label_text(), 3.0)
 
 
-## Met à jour l'affichage des secteurs de tir (normal, mis en avant, atténué, caché).
 func _refresh_sectors() -> void:
 	var focus = selected if selected != null and is_instance_valid(selected) and not selected.is_obstacle() else null
 	for o in ouvrages:
@@ -621,13 +695,45 @@ func _refresh_sectors() -> void:
 func _on_action(name: String, arg: String) -> void:
 	match name:
 		"start":
-			_start_game()
+			ui.show_campagne()
+		"campagne":
+			ui.show_campagne()
+		"niveau":
+			var i := int(arg)
+			if i == Campagne.niveau and phase == Phase.TITRE:
+				ui.hide_campagne()
+				_start_game()
+			else:
+				Campagne.niveau = i
+				Campagne.lancer_direct = true
+				get_tree().reload_current_scene()
+		"acheter":
+			if Campagne.acheter(arg):
+				ui.show_arsenal()
+			else:
+				ui.show_toast("Pas assez d'étoiles.")
+		"arsenal":
+			ui.show_arsenal()
+		"suivant":
+			Campagne.niveau = min(Campagne.niveau + 1, N.NIVEAUX.size() - 1)
+			Campagne.lancer_direct = true
+			get_tree().reload_current_scene()
+		"rejouer":
+			Campagne.lancer_direct = true
+			get_tree().reload_current_scene()
+		"pont":
+			_blow_bridge(int(arg))
+		"contre":
+			_launch_contre()
 		"cam":
 			_set_cam(arg)
 		"overlay":
 			_toggle_overlay()
 		"carnet":
 			ui.show_carnet(carnet)
+		"reset":
+			Campagne.reinitialiser()
+			ui.show_campagne()
 		"to_fortify":
 			_start_fortify()
 		"build":
@@ -640,8 +746,9 @@ func _on_action(name: String, arg: String) -> void:
 			_cancel_placement()
 		"camo":
 			if selected and not selected.camo:
-				if credits >= 5:
-					credits -= 5
+				var cc := 0 if Campagne.a("filets") else 5
+				if credits >= cc:
+					credits -= cc
 					selected.set_camo(true)
 					_unlock("camouflage", true)
 					_refresh_top()
@@ -656,6 +763,7 @@ func _on_action(name: String, arg: String) -> void:
 				selected = null
 				_select(null)
 				overlay_dirty = true
+				_update_logistics()
 				_refresh_top()
 			elif selected:
 				ui.show_toast("Impossible pendant l'assaut.")
@@ -693,6 +801,7 @@ func _on_action(name: String, arg: String) -> void:
 			else:
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 		"restart":
+			Campagne.lancer_direct = true
 			get_tree().reload_current_scene()
 
 
@@ -706,32 +815,40 @@ func _toggle_overlay() -> void:
 		_unlock("champs", ouvrages.size() == 0 and ghost == null)
 
 
-func _unlock(key: String, popup: bool) -> void:
-	if carnet.has(key):
+func _unlock(key: String, popup: bool, force := false) -> void:
+	var known := carnet.has(key)
+	if known and not force:
 		return
-	carnet.append(key)
-	var f: Dictionary = D.FICHES[key]
+	Campagne.noter_fiche(key)
+	var f: Dictionary = D.fiche(key)
 	if popup and phase != Phase.ASSAUT:
-		ui.show_popup(f["titre"], f["texte"] + "\n\n[i]Fiche ajoutée au carnet.[/i]")
-	else:
+		ui.show_popup(f["titre"], f["texte"] + ("" if known else "\n\n[i]Fiche ajoutée au carnet.[/i]"))
+	elif not known:
 		ui.show_toast("Nouvelle fiche au carnet : " + f["titre"])
 
 
 func _refresh_top() -> void:
 	var t := ""
+	var nb: int = N.NB_VAGUES
+	var ep := ""
+	if not epreuves.is_empty():
+		var names: Array = []
+		for k in epreuves:
+			names.append(N.EPREUVES[k]["nom"])
+		ep = " - " + ", ".join(names)
 	match phase:
 		Phase.TITRE:
 			t = ""
 		Phase.RECO:
-			t = "Reconnaissance du secteur - approchez des fanions"
+			t = "%s - reconnaissance : approchez des fanions" % lvl["nom"]
 		Phase.FORTIF:
-			t = "Fortification - avant la vague %d/%d : %s" % [vague + 1, D.VAGUES.size(), D.VAGUES[vague]["nom"]]
+			t = "%s - fortification avant la vague %d/%d%s" % [lvl["nom"], vague + 1, nb, ep]
 		Phase.ASSAUT:
-			t = "Assaut - vague %d/%d : %s" % [vague + 1, D.VAGUES.size(), D.VAGUES[vague]["nom"]]
+			t = "%s - assaut, vague %d/%d%s" % [lvl["nom"], vague + 1, nb, ep]
 		Phase.BILAN:
-			t = "Bilan de la vague %d" % (vague + 1)
+			t = "Bilan de la vague %d/%d" % [vague + 1, nb]
 		Phase.FIN:
-			t = "Fin de la bataille"
+			t = lvl["nom"] + " - fin"
 	ui.set_top(t, credits, fuites, phase != Phase.RECO and phase != Phase.TITRE)
 	if phase == Phase.FORTIF:
 		ui.refresh_build(credits)
@@ -741,6 +858,7 @@ func _refresh_top() -> void:
 
 func _start_game() -> void:
 	ui.hide_title()
+	ui.hide_campagne()
 	ui.set_hud(true)
 	phase = Phase.RECO
 	cam.global_position = cmd.position + Vector3(0, 40, 60)
@@ -748,14 +866,19 @@ func _start_game() -> void:
 	yaw = 0.0
 	ui.set_cam("cmd")
 	_refresh_top()
-	ui.bottom_recon(0, D.POIS.size())
-	var f: Dictionary = D.FICHES["commandant"]
-	carnet.append("commandant")
-	ui.show_popup(f["titre"], f["texte"] + "\n\n[b]Fanions tricolores[/b] = points à reconnaître. La flèche dorée et le bouton [b]Y aller[/b] vous guident vers le plus proche. Touchez le sol pour y marcher. Le nord (d'où vient l'ennemi) est droit devant vous.", "En avant")
+	ui.bottom_recon(0, lvl["pois"].size())
+	if not carnet.has("commandant"):
+		Campagne.noter_fiche("commandant")
+	Campagne.noter_fiche(lvl["fiche"])
+	var txt := "[b]Notion : %s[/b]\n\n%s" % [lvl["notion"], lvl["intro"]]
+	var lab: Dictionary = lvl["terrain"]["labels"]
+	txt += "\n\nL'ennemi vient du nord par trois itinéraires : [b]%s[/b], [b]%s[/b] et [b]%s[/b]. %d vagues à repousser ; au-delà de %d percées, le secteur tombe." % [lab["route"], lab["chemin"], lab["champ"], N.NB_VAGUES, D.FUITES_MAX]
+	txt += "\n\n[b]Fanions tricolores[/b] = points à reconnaître. La flèche dorée et le bouton [b]Y aller[/b] vous guident. Touchez le sol pour y marcher."
+	ui.show_popup("Secteur %d : %s" % [Campagne.niveau + 1, lvl["nom"]], txt, "En avant")
 
 
 func _check_pois() -> void:
-	for poi in D.POIS:
+	for poi in lvl["pois"]:
 		var key: String = poi[0]
 		if visited.has(key):
 			continue
@@ -764,9 +887,9 @@ func _check_pois() -> void:
 			visited[key] = true
 			var flag: Node3D = terrain.flags[key]
 			flag.get_node("Anneau").visible = false
-			_unlock(key, true)
+			_unlock(key, true, true)
 			if phase == Phase.RECO:
-				ui.bottom_recon(visited.size(), D.POIS.size())
+				ui.bottom_recon(visited.size(), lvl["pois"].size())
 			break
 
 
@@ -782,14 +905,82 @@ func _animate_flags(delta: float) -> void:
 
 func _start_fortify() -> void:
 	phase = Phase.FORTIF
+	_update_logistics()
 	_refresh_top()
-	ui.bottom_fortify(credits)
+	ui.bottom_fortify(credits, lvl["ouvrages"], _bridge_buttons())
 	if not overlay_on:
 		_toggle_overlay()
 	if vague == 0:
-		ui.show_popup("Fortifier le secteur",
-			"Vous disposez de [b]%d crédits[/b]. Choisissez un ouvrage en bas de l'écran : il apparaît devant vous.\n\n- [b]Faites-le glisser[/b] du doigt (ou touchez le sol) pour le déplacer.\n- [b]Pivotez[/b]-le vers l'ennemi.\n- Observez les couleurs au sol, puis [b]Valider[/b]. Attention : une fois coulé, le béton ne pivote plus, son champ de tir est définitif.\n\nL'ennemi vient du nord par trois itinéraires : la route du col, le chemin forestier à l'ouest, le thalweg à l'est." % credits,
-			"Au travail")
+		var txt := "Vous disposez de [b]%d crédits[/b]. Choisissez un ouvrage en bas de l'écran : il apparaît devant vous.\n\n- [b]Faites-le glisser[/b] du doigt (ou touchez le sol) pour le déplacer.\n- [b]Pivotez[/b]-le vers l'ennemi.\n- Observez les couleurs au sol, puis [b]Valider[/b]. Une fois coulé, le béton ne pivote plus." % credits
+		txt += _regles_texte()
+		ui.show_popup("Fortifier le secteur", txt, "Au travail")
+	elif vague == 2 or vague == 5 or vague == 8:
+		var pool: Array = []
+		for k in N.EPREUVES:
+			if not epreuves.has(k):
+				pool.append(k)
+		if not pool.is_empty():
+			var k: String = pool[randi() % pool.size()]
+			epreuves.append(k)
+			_refresh_top()
+			ui.show_popup("Épreuve : " + N.EPREUVES[k]["nom"], N.EPREUVES[k]["texte"] + "\n\nElle s'ajoute aux précédentes jusqu'à la fin du secteur.", "Compris")
+
+
+func _regles_texte() -> String:
+	var t: Array = []
+	for r in regles:
+		match r:
+			"feu_croise":
+				t.append("[b]Tirs croisés[/b] : un ennemi touché par une seule arme ne subit que 45 % des dégâts, par deux armes 140 %.")
+			"assaut":
+				t.append("[b]Groupes d'assaut[/b] : ils foncent sur la casemate la plus proche. Elle ne voit pas le pied de ses murs : une voisine doit la couvrir.")
+			"artillerie":
+				t.append("[b]Artillerie ennemie[/b] : tout ouvrage non camouflé visible depuis la tour d'observation ennemie est bombardé.")
+			"munitions":
+				t.append("[b]Munitions[/b] : chaque arme a une réserve limitée. Un dépôt la ravitaille à moins de 120 m.")
+			"energie":
+				t.append("[b]Énergie et vivres[/b] : tourelles, observatoires et DCA veulent une usine électrique à moins de 170 m ; dès la 3e vague, une garnison sans casernement à 170 m tire deux fois moins vite.")
+			"brouillard":
+				t.append("[b]Brume[/b] : vos armes ne voient qu'à 75 m, sauf ce que voient les observatoires.")
+			"genie":
+				t.append("[b]Génie[/b] : le fleuve est profond, les chars ne passent que sur les ponts. Faites-les sauter (boutons en bas) ; les pontonniers ennemis tenteront de les rétablir.")
+			"contre_attaque":
+				t.append("[b]Contre-attaque[/b] : une fois par vague, le bouton Contre-attaque lance deux chars B1 bis sur l'ennemi le plus avancé.")
+			"aviation":
+				t.append("[b]Aviation[/b] : des Stukas piquent sur vos ouvrages. Seule la DCA les arrête.")
+	if t.is_empty():
+		return ""
+	return "\n\n[b]Règles de ce secteur :[/b]\n- " + "\n- ".join(t)
+
+
+func _bridge_buttons() -> Array:
+	var out: Array = []
+	if not regles.has("genie"):
+		return out
+	var lab: Dictionary = lvl["terrain"]["labels"]
+	for i in terrain.bridges.size():
+		var b: Dictionary = terrain.bridges[i]
+		if b["intact"]:
+			out.append([str(i), "Faire sauter\n%s (15)" % lab[b["route"]]])
+	return out
+
+
+func _blow_bridge(i: int) -> void:
+	if phase != Phase.FORTIF or i >= terrain.bridges.size():
+		return
+	var b: Dictionary = terrain.bridges[i]
+	if not b["intact"]:
+		return
+	if credits < 15:
+		ui.show_toast("Pas assez de crédits.")
+		return
+	credits -= 15
+	terrain.set_bridge(b, false)
+	var p: Vector2 = b["pos"]
+	_explosion(Vector3(p.x, terrain.WATER_Y + 2.0, p.y), 9.0)
+	_unlock("genie", true)
+	_refresh_top()
+	ui.bottom_fortify(credits, lvl["ouvrages"], _bridge_buttons())
 
 
 func _start_placement(kind: String) -> void:
@@ -821,6 +1012,8 @@ func _start_placement(kind: String) -> void:
 		_unlock("observation", true)
 	elif kind == "barb" or kind == "rails":
 		_unlock("obstacles", true)
+	if ghost.is_support() or kind == "dca":
+		ui.show_toast(D.OUVRAGES[kind]["desc"] + " Le cercle montre sa zone d'action.", 6.0)
 
 
 func _move_ghost_to_screen(pos: Vector2) -> void:
@@ -867,13 +1060,14 @@ func _placement_error() -> String:
 			return "Terrain inondable : impossible de couler le béton ici."
 		if terrain.normal_at(p.x, p.y).y < 0.86:
 			return "Pente trop forte pour un ouvrage."
-		if p.y < -60.0:
-			return "Trop en avant : l'ennemi est déjà là. Restez au sud de la rivière."
+		if p.y < float(lvl["terrain"]["front"]):
+			return "Trop en avant : l'ennemi est déjà là. Restez en deçà de la ligne de front."
 	for o in ouvrages:
 		var d: float = Vector2(o.position.x, o.position.z).distance_to(p)
 		if d < (8.0 if not (o.is_obstacle() or ghost.is_obstacle()) else 5.0):
 			return "Trop près d'un autre ouvrage."
-	if p.y > 125.0 and not ghost.is_obstacle():
+	var vz: float = lvl["terrain"]["village"].y
+	if p.y > vz - 25.0 and not ghost.is_obstacle():
 		return "Trop en arrière : le village doit rester derrière vos lignes."
 	return ""
 
@@ -914,6 +1108,10 @@ func _validate_placement() -> void:
 			casemates += 1
 	if casemates >= 2:
 		_unlock("tirs_croises", true)
+	var fk: String = {"depot": "munitions", "centrale": "energie", "caserne": "vivres", "dca": "dca", "mines": "mines"}.get(o.kind, "")
+	if fk != "":
+		_unlock(fk, true)
+	_update_logistics()
 
 
 func _cancel_placement() -> void:
@@ -938,37 +1136,49 @@ func _compute_overlay() -> void:
 	var obs := PackedByteArray()
 	obs.resize(n)
 	var list: Array = []
-	var ghost_ok: bool = ghost != null and not ghost.is_obstacle()
+	var ghost_ok: bool = ghost != null and ghost.vis.size() == n
 	var focus = null
-	if view_seul and not ghost_ok and selected != null and is_instance_valid(selected) and not selected.is_obstacle():
+	if view_seul and not ghost_ok and selected != null and is_instance_valid(selected) and selected.vis.size() == n:
 		focus = selected
 	for o in ouvrages:
-		if o.detruit or o.is_obstacle():
+		if o.detruit or o.vis.size() != n or not o.powered:
 			continue
 		if view_seul and ghost_ok:
 			continue
 		if focus == null or o == focus:
 			list.append(o)
-	if ghost_ok and ghost.vis.size() == n:
+	if ghost_ok:
 		list.append(ghost)
+	var fog := regles.has("brouillard")
 	for o in list:
-		var v: PackedByteArray = o.vis
-		if v.size() != n:
+		if o.kind != "obs":
 			continue
-		var shooter: bool = o.kind == "mg" or o.kind == "ac"
+		var v: PackedByteArray = o.vis
+		for i in n:
+			if v[i] == 2:
+				obs[i] = 1
+	var res: int = terrain.OV_RES
+	var ocell: float = terrain.SIZE / res
+	for o in list:
+		if not (o.kind == "mg" or o.kind == "ac"):
+			continue
+		var v: PackedByteArray = o.vis
+		var ox: float = o.position.x
+		var oz: float = o.position.z
 		for i in n:
 			var c := v[i]
 			if c == 0:
 				continue
-			if shooter:
-				if c == 2:
-					cnt[i] = min(cnt[i] + 1, 9)
-				else:
-					dead[i] = 1
-			elif c == 2 and o.kind == "obs":
-				obs[i] = 1
+			if c == 2 and fog and obs[i] == 0:
+				var cx: float = -terrain.HALF + (i % res + 0.5) * ocell
+				var cz: float = -terrain.HALF + (i / res + 0.5) * ocell
+				if Vector2(cx - ox, cz - oz).length() > 75.0:
+					c = 1
+			if c == 2:
+				cnt[i] = min(cnt[i] + 1, 9)
+			else:
+				dead[i] = 1
 	var img: Image = terrain.overlay_img
-	var res: int = terrain.OV_RES
 	var green := Color(0.42, 0.78, 0.40, 0.42)
 	var gold := Color(1.0, 0.78, 0.2, 0.58)
 	var red := Color(0.95, 0.22, 0.15, 0.55)
@@ -990,6 +1200,33 @@ func _compute_overlay() -> void:
 	terrain.push_overlay()
 
 
+## Ravitaillement, courant et casernement selon les distances.
+func _update_logistics() -> void:
+	var energie := regles.has("energie")
+	for o in ouvrages:
+		if o.is_obstacle():
+			continue
+		var was_p: bool = o.powered
+		var was_f: bool = o.fed
+		o.powered = true
+		o.fed = true
+		if energie and o.needs_power():
+			o.powered = _support_near(o, "centrale")
+		if energie and vague >= 2 and o.is_shooter():
+			o.fed = _support_near(o, "caserne")
+		if was_p != o.powered or was_f != o.fed:
+			o.set_label(cam_mode == "carte" or cam_mode == "combat" or overlay_on)
+			overlay_dirty = true
+
+
+func _support_near(o, kind: String) -> bool:
+	for x in ouvrages:
+		if x.kind == kind and not x.detruit:
+			if Vector2(x.position.x - o.position.x, x.position.z - o.position.z).length() <= x.portee:
+				return true
+	return false
+
+
 # ================================================================ assaut
 
 func _start_assault() -> void:
@@ -997,7 +1234,7 @@ func _start_assault() -> void:
 		_cancel_placement()
 	var shooters := 0
 	for o in ouvrages:
-		if not o.is_obstacle():
+		if o.is_shooter():
 			shooters += 1
 	if shooters == 0:
 		ui.show_toast("Placez au moins un ouvrage armé avant l'assaut.")
@@ -1007,21 +1244,57 @@ func _start_assault() -> void:
 	t_assaut = 0.0
 	spawn_queue.clear()
 	stats = {"total": 0, "tues": 0, "fuites": 0, "fuites_route": {}, "unseen": {}, "count_route": {},
-		"char_fuite": 0, "contact": [], "art_muet": 0.0, "bloques": 0}
-	var w: Dictionary = D.VAGUES[vague]
-	for g in w["groupes"]:
+		"char_fuite": 0, "contact": [], "art_muet": 0.0, "bloques": 0, "vide": {}, "sans_courant": {},
+		"epuises": {}, "obus": 0, "obus_cibles": [], "bombes": 0, "avions_abattus": 0, "ponts_retablis": 0,
+		"seul": 0, "croise": 0, "mines": 0}
+	var groups: Array = N.vague(Campagne.niveau, vague, regles, int(lvl["chars_des"]))
+	if epreuves.has("renforts"):
+		var extra := int(ceil(groups.size() * 0.3))
+		for k in extra:
+			var g: Array = groups[k % groups.size()].duplicate()
+			g[3] = float(g[3]) + 20.0 + k * 4.0
+			groups.append(g)
+	var counts := {}
+	for g in groups:
 		var kind: String = g[0]
-		var route: String = g[1]
-		var nb: int = g[2]
-		var delay: float = g[3]
-		for k in nb:
+		for k in int(g[2]):
 			var lat := randf_range(-3.0, 3.0)
-			spawn_queue.append([delay + k * (7.0 if kind == "inf" else 9.0), kind, route, lat])
+			spawn_queue.append([float(g[3]) + k * 7.0, kind, g[1], lat])
 			stats["total"] += 1
+			counts[kind] = counts.get(kind, 0) + 1
 	spawn_queue.sort_custom(func(a, b): return a[0] < b[0])
+	contre_dispo = regles.has("contre_attaque")
+	art_timer = 10.0
+	_update_logistics()
+	# épreuves avant la vague
+	if epreuves.has("sabotage"):
+		var cand: Array = []
+		for o in ouvrages:
+			if not o.detruit and not o.is_obstacle():
+				cand.append(o)
+		if not cand.is_empty():
+			var o = cand[randi() % cand.size()]
+			o.damage(o.hp * 0.5)
+			ui.show_toast("Sabotage : %s perd la moitié de son intégrité." % o.label_text(), 4.0)
+	if epreuves.has("bombardement"):
+		for k in 3:
+			var cand2: Array = []
+			for o in ouvrages:
+				if not o.detruit and not o.is_obstacle():
+					cand2.append(o)
+			if cand2.is_empty():
+				break
+			var o = cand2[randi() % cand2.size()]
+			var ip: Vector3 = o.position + Vector3(randf_range(-8, 8), 0, randf_range(-8, 8))
+			_shell_at(ip, 45.0, 8.0)
 	_refresh_top()
-	ui.bottom_assault()
-	ui.show_toast(w["brief"], 6.0)
+	ui.bottom_assault(contre_dispo)
+	var parts: Array = []
+	var noms := {"inf": "section(s) d'infanterie", "char": "char(s)", "assaut": "groupe(s) d'assaut", "genie": "groupe(s) de pontonniers", "avion": "Stuka(s)"}
+	for k in ["inf", "char", "assaut", "genie", "avion"]:
+		if counts.has(k):
+			parts.append("%d %s" % [counts[k], noms[k]])
+	ui.show_toast("Vague %d : %s." % [vague + 1, ", ".join(parts)], 6.0)
 	for o in ouvrages:
 		o.cooldown = randf() * 0.5
 
@@ -1062,7 +1335,7 @@ func _next_combat() -> void:
 	combat_ref = list[combat_idx]
 	if cam_mode != "combat":
 		_set_cam("combat")
-	ui.show_toast("Vous observez : %s sur %s" % [D.ENNEMIS[combat_ref.kind]["nom"], D.ITINERAIRES[combat_ref.route_name]], 2.5)
+	ui.show_toast("Vous observez : %s sur %s" % [D.ENNEMIS[combat_ref.kind]["nom"], _route_label(combat_ref.route_name)], 2.5)
 
 
 func _marker_texture() -> ImageTexture:
@@ -1081,15 +1354,22 @@ func _marker_texture() -> ImageTexture:
 func _spawn(kind: String, route: String, lat: float) -> void:
 	var e = EnemyScript.new()
 	add_child(e)
-	e.setup(terrain, kind, route, lat)
+	var hpm := 1.25 if epreuves.has("elite") else 1.0
+	var spm := 0.85 if epreuves.has("pluie") else 1.0
+	e.setup(terrain, kind, route, lat, hpm, spm)
 	enemies.append(e)
+	if e.is_air():
+		e.air_target = _air_target()
+		if not stats.has("avion_vu"):
+			stats["avion_vu"] = true
+			ui.show_toast("Stukas en approche ! Seule la DCA peut les arrêter.", 4.0)
 	var sp := Sprite3D.new()
 	sp.texture = _marker_texture()
 	sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	sp.no_depth_test = true
 	sp.fixed_size = true
 	sp.pixel_size = 0.0006
-	sp.position.y = 8.0 if kind == "inf" else 9.0
+	sp.position.y = 9.0 if kind == "char" else (4.0 if kind == "avion" else 8.0)
 	sp.name = "Repere"
 	e.add_child(sp)
 	if cam_mode == "cmd" and enemies.size() == 1 and not ui.popup_visible():
@@ -1097,15 +1377,32 @@ func _spawn(kind: String, route: String, lat: float) -> void:
 	stats["count_route"][route] = stats["count_route"].get(route, 0) + 1
 
 
+func _air_target():
+	var cand: Array = []
+	for o in ouvrages:
+		if o.detruit or o.is_obstacle():
+			continue
+		cand.append(o)
+		if not o.camo:
+			cand.append(o) # un ouvrage visible attire davantage les avions
+	if cand.is_empty():
+		return null
+	return cand[randi() % cand.size()]
+
+
 func _assaut_step(delta: float) -> void:
 	t_assaut += delta
 	while not spawn_queue.is_empty() and spawn_queue[0][0] <= t_assaut:
 		var s: Array = spawn_queue.pop_front()
 		_spawn(s[1], s[2], s[3])
+	logi_t -= delta
+	if logi_t <= 0.0:
+		logi_t = 1.0
+		_update_logistics()
 	var obs_list: Array = []
 	var art_list: Array = []
 	for o in ouvrages:
-		if o.detruit:
+		if o.detruit or not o.powered:
 			continue
 		if o.kind == "obs":
 			obs_list.append(o)
@@ -1113,7 +1410,12 @@ func _assaut_step(delta: float) -> void:
 			art_list.append(o)
 	# mouvements, obstacles, visibilité
 	for e in enemies:
-		if e.dead or e.arrived:
+		if e.dead or e.arrived or e.gone:
+			continue
+		if e.is_air():
+			var drop = e.fly(delta)
+			if drop != null:
+				_bomb(drop, e)
 			continue
 		var idx: int = terrain.vis_index(e.position.x, e.position.z)
 		e.seen = false
@@ -1126,14 +1428,24 @@ func _assaut_step(delta: float) -> void:
 				if o.sees_cell(idx):
 					e.seen = true
 					break
-		var slow := 1.0
+		if e.kind == "assaut" and e.assault_target == null:
+			var bd := 55.0
+			for o in ouvrages:
+				if o.detruit or o.is_obstacle():
+					continue
+				var d: float = Vector2(o.position.x - e.position.x, o.position.z - e.position.z).length()
+				if d < bd and terrain.los(e.world_pos(), o.eye()):
+					bd = d
+					e.assault_target = o
 		for o in ouvrages:
 			if not o.is_obstacle() or e.obstacles_done.has(o.get_instance_id()):
+				continue
+			if o.kind == "mines" and o.charges <= 0:
 				continue
 			var d: float = Vector2(o.position.x - e.position.x, o.position.z - e.position.z).length()
 			if d < o.spec["rayon"]:
 				e.obstacles_done[o.get_instance_id()] = true
-				if o.kind == "barb" and e.kind == "inf":
+				if o.kind == "barb" and e.is_squad():
 					e.block_timer = 7.0
 					stats["bloques"] += 1
 				elif o.kind == "rails" and e.kind == "char":
@@ -1141,32 +1453,83 @@ func _assaut_step(delta: float) -> void:
 					stats["bloques"] += 1
 				elif o.kind == "rails":
 					e.block_timer = 1.5
-		e.advance(delta, slow)
+				elif o.kind == "mines":
+					o.charges -= 1
+					stats["mines"] += 1
+					_explosion(e.position + Vector3(0, 1, 0), 4.5)
+					e.damage(150.0 if e.kind == "char" else 60.0)
+					if e.kind == "char":
+						e.block_timer = 4.0
+					if o.charges <= 0:
+						o.model.visible = false
+		e.advance(delta, 1.0)
 		if e.arrived:
 			_on_arrival(e)
+	# le génie ennemi rétablit les ponts détruits
+	if regles.has("genie"):
+		for b in terrain.bridges:
+			if b["intact"]:
+				continue
+			var working := false
+			for e in enemies:
+				if e.kind == "genie" and not e.dead and not e.arrived:
+					if Vector2(e.position.x, e.position.z).distance_to(b["pos"]) < float(b["half"]) + 14.0:
+						working = true
+						e.block_timer = 0.3
+			if working:
+				b["rebuild"] = float(b["rebuild"]) + delta
+				if b["rebuild"] >= 25.0:
+					b["rebuild"] = 0.0
+					terrain.set_bridge(b, true)
+					stats["ponts_retablis"] += 1
+					ui.show_toast("Le génie ennemi a rétabli le passage sur %s !" % _route_label(b["route"]), 4.0)
 	# tirs des ouvrages
+	var mun := regles.has("munitions")
 	for o in ouvrages:
-		if o.detruit or o.is_obstacle() or o.kind == "obs":
+		if o.detruit or not o.is_shooter():
 			continue
+		if not o.powered:
+			stats["sans_courant"][o.label_text()] = true
+			continue
+		if not o.fed:
+			stats["epuises"][o.label_text()] = true
 		o.cooldown -= delta
+		if mun and o.ammo_max > 0.0:
+			if _support_near(o, "depot"):
+				o.ammo = minf(o.ammo_max, o.ammo + o.ammo_rate() * delta)
+			if o.ammo < 1.0:
+				if not stats["vide"].has(o.label_text()):
+					stats["vide"][o.label_text()] = true
+					ui.show_toast("%s n'a plus de munitions !" % o.label_text(), 3.5)
+					o.set_label(true)
+				continue
 		o.retarget -= delta
-		if o.retarget <= 0.0 or o.target == null or not is_instance_valid(o.target) or o.target.dead:
+		if o.retarget <= 0.0 or o.target == null or not is_instance_valid(o.target) or o.target.dead or o.target.gone:
 			o.retarget = 0.4
 			o.target = _find_target(o, obs_list)
 		if o.target != null and is_instance_valid(o.target) and not o.target.dead:
 			o.aim_at(o.target.position, delta)
 			if o.cooldown <= 0.0:
-				o.cooldown = o.spec["cadence"]
+				o.cooldown = o.cadence * (1.0 if o.fed else 2.0)
 				_fire(o, o.target)
+				if mun and o.ammo_max > 0.0:
+					o.ammo -= 1.0
+	_allies_step(delta)
+	# artillerie ennemie réglée depuis la colline
+	if regles.has("artillerie") and lvl.has("obs_ennemi"):
+		art_timer -= delta
+		if art_timer <= 0.0:
+			art_timer = 16.0
+			_enemy_shell()
 	# tirs ennemis
 	for e in enemies:
-		if e.dead or e.arrived:
+		if e.dead or e.arrived or e.is_air():
 			continue
 		e.fire_cd -= delta
 		if e.fire_cd > 0.0:
 			continue
 		var spec: Dictionary = D.ENNEMIS[e.kind]
-		var period := 1.0 if e.kind == "inf" else 3.0
+		var period := 3.0 if e.kind == "char" else 1.0
 		e.fire_cd = period * randf_range(0.8, 1.2)
 		var best = null
 		var bd := 1e9
@@ -1182,8 +1545,10 @@ func _assaut_step(delta: float) -> void:
 			var dmg: float = spec["dmg"] * period
 			if bd < 22.0:
 				dmg *= 4.0 # assaut au contact : grenades, charges
-				if not stats["contact"].has(best.spec["court"]):
-					stats["contact"].append(best.spec["court"])
+				if e.kind == "assaut" and bd < 9.0:
+					dmg = 18.0 * period # charges explosives, lance-flammes
+				if not stats["contact"].has(best.label_text()):
+					stats["contact"].append(best.label_text())
 			if best.camo:
 				dmg *= 0.6
 			var was: bool = best.detruit
@@ -1191,13 +1556,15 @@ func _assaut_step(delta: float) -> void:
 			e.show_flash()
 			_tracer(e.world_pos(), best.eye(), tracer_mat_red, 0.07)
 			if best.detruit and not was:
-				_explosion(best.global_position + Vector3(0, 2, 0), 5.0)
-				ui.show_toast("%s détruit(e) !" % best.spec["nom"])
-				overlay_dirty = true
+				_on_ouvrage_detruit(best)
 				if bd < 22.0:
 					_unlock("appui", false)
 	# nettoyage
 	for e in enemies.duplicate():
+		if e.gone:
+			enemies.erase(e)
+			e.queue_free()
+			continue
 		if e.dead:
 			if not e.has_meta("t_dead"):
 				e.set_meta("t_dead", 0.0)
@@ -1206,9 +1573,16 @@ func _assaut_step(delta: float) -> void:
 				stats["tues"] += 1
 				credits += int(D.ENNEMIS[e.kind]["prime"])
 				_refresh_top()
-				_record_unseen(e)
+				if e.is_air():
+					stats["avions_abattus"] += 1
+					_explosion(e.position, 5.0)
+				else:
+					_record_unseen(e)
 				if e.kind == "char":
 					_explosion(e.position + Vector3(0, 2, 0), 4.0)
+			if e.is_air():
+				e.position.y = maxf(terrain.height_at(e.position.x, e.position.z), e.position.y - 30.0 * delta)
+				e.rotation.x = lerp(e.rotation.x, -0.9, 0.05)
 			var td: float = e.get_meta("t_dead") + delta
 			e.set_meta("t_dead", td)
 			if td > 6.0:
@@ -1221,6 +1595,139 @@ func _assaut_step(delta: float) -> void:
 				alive += 1
 		if alive == 0:
 			_end_wave()
+
+
+func _on_ouvrage_detruit(o) -> void:
+	_explosion(o.global_position + Vector3(0, 2, 0), 5.0)
+	ui.show_toast("%s détruit(e) !" % o.label_text())
+	overlay_dirty = true
+	_update_logistics()
+
+
+func _route_label(r: String) -> String:
+	return lvl["terrain"]["labels"].get(r, r)
+
+
+## Obus : dégâts aux ouvrages proches du point d'impact.
+func _shell_at(p: Vector3, dmg: float, radius: float) -> void:
+	p.y = terrain.height_at(p.x, p.z)
+	_explosion(p + Vector3(0, 1, 0), 7.0)
+	for o in ouvrages:
+		if o.detruit or o.is_obstacle():
+			continue
+		var d: float = Vector2(o.position.x - p.x, o.position.z - p.z).length()
+		if d < radius:
+			var was: bool = o.detruit
+			o.damage(dmg * (1.0 - d / radius * 0.5))
+			if o.detruit and not was:
+				_on_ouvrage_detruit(o)
+
+
+func _enemy_shell() -> void:
+	var cand: Array = []
+	for o in ouvrages:
+		if o.detruit or o.is_obstacle() or o.camo:
+			continue
+		if terrain.los(obs_ennemi_pos, o.eye()):
+			cand.append(o)
+	if cand.is_empty():
+		var rp := Vector3(randf_range(-150, 150), 0, float(lvl["terrain"]["front"]) + randf_range(-20, 40))
+		_shell_at(rp, 0.0, 1.0)
+		return
+	var o = cand[randi() % cand.size()]
+	stats["obus"] += 1
+	if not stats["obus_cibles"].has(o.label_text()):
+		stats["obus_cibles"].append(o.label_text())
+	if stats["obus"] == 1:
+		ui.show_toast("L'artillerie ennemie frappe %s, repéré depuis la colline. Camouflez-le !" % o.label_text(), 4.5)
+	_shell_at(o.position + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3)), 60.0, 9.0)
+
+
+func _bomb(p: Vector3, e) -> void:
+	e.bomb_done = true
+	var ip := Vector3(p.x + randf_range(-3, 3), 0, p.z + randf_range(-3, 3))
+	ip.y = terrain.height_at(ip.x, ip.z)
+	_explosion(ip + Vector3(0, 1, 0), 9.0)
+	for o in ouvrages:
+		if o.detruit or o.is_obstacle():
+			continue
+		var d: float = Vector2(o.position.x - ip.x, o.position.z - ip.z).length()
+		if d < 10.0:
+			var was: bool = o.detruit
+			o.damage(110.0 * (1.0 - d / 20.0))
+			stats["bombes"] += 1
+			if o.detruit and not was:
+				_on_ouvrage_detruit(o)
+	_unlock("dca", false)
+
+
+## Contre-attaque : deux chars B1 bis partent du village vers l'ennemi le plus avancé.
+func _launch_contre() -> void:
+	if not contre_dispo or phase != Phase.ASSAUT:
+		ui.show_toast("Contre-attaque déjà engagée pour cette vague.")
+		return
+	var vz: Vector2 = lvl["terrain"]["village"]
+	var best = null
+	var bd := 1e9
+	for e in enemies:
+		if e.dead or e.arrived or e.is_air():
+			continue
+		var d: float = Vector2(e.position.x, e.position.z).distance_to(vz)
+		if d < bd:
+			bd = d
+			best = e
+	if best == null:
+		ui.show_toast("Aucun ennemi au sol pour l'instant.")
+		return
+	contre_dispo = false
+	ui.bottom_assault(false)
+	var tgt := Vector2(best.position.x, best.position.z)
+	for k in 2:
+		var a = EnemyScript.new()
+		add_child(a)
+		var from := vz + Vector2(-6.0 + k * 12.0, -18.0)
+		a.setup_ally(terrain, from, tgt + Vector2(-5.0 + k * 10.0, 6.0))
+		a.set_meta("t", 35.0)
+		a.set_meta("cd", 0.0)
+		allies.append(a)
+	_unlock("contre_attaque", false)
+	ui.show_toast("Les chars B1 bis contre-attaquent vers %s !" % _route_label(best.route_name), 4.0)
+
+
+func _allies_step(delta: float) -> void:
+	for a in allies.duplicate():
+		var t: float = a.get_meta("t") - delta
+		a.set_meta("t", t)
+		var cd: float = a.get_meta("cd") - delta
+		var near = null
+		var nd := 1e9
+		for e in enemies:
+			if e.dead or e.arrived or e.is_air():
+				continue
+			var d: float = a.position.distance_to(e.position)
+			if d < nd:
+				nd = d
+				near = e
+		if near != null and nd < 120.0 and fmod(t, 2.0) < delta:
+			a.path = PackedVector2Array([Vector2(a.position.x, a.position.z), Vector2(near.position.x, near.position.z)])
+			a.seg = 0
+			a.arrived = false
+		if near == null or nd > 25.0:
+			a.advance(delta, 1.0)
+		if near != null and nd < 60.0 and cd <= 0.0:
+			cd = 1.5
+			near.damage(90.0 if near.kind == "char" else 70.0)
+			a.show_flash()
+			_tracer(a.world_pos(), near.world_pos(), tracer_mat, 0.12)
+			_explosion(near.world_pos(), 1.8)
+			if near.kind == "char" and not near.dead:
+				a.hp -= 40.0
+		a.set_meta("cd", cd)
+		if t <= 0.0 or a.hp <= 0.0:
+			if a.hp <= 0.0:
+				_explosion(a.position + Vector3(0, 2, 0), 5.0)
+			allies.erase(a)
+			a.queue_free()
 
 
 func _record_unseen(e) -> void:
@@ -1241,7 +1748,7 @@ func _on_arrival(e) -> void:
 	enemies.erase(e)
 	e.queue_free()
 	_refresh_top()
-	ui.show_toast("Percée par %s ! (%d/%d)" % [D.ITINERAIRES[e.route_name], fuites, D.FUITES_MAX])
+	ui.show_toast("Percée par %s ! (%d/%d)" % [_route_label(e.route_name), fuites, D.FUITES_MAX])
 	if fuites >= D.FUITES_MAX:
 		_defeat()
 
@@ -1250,20 +1757,41 @@ func _find_target(o, obs_list: Array):
 	var best = null
 	var bs := 1e9
 	var muet := false
+	var rmult := 0.85 if epreuves.has("pluie") else 1.0
+	var nuit := epreuves.has("nuit")
+	var fog := regles.has("brouillard")
 	for e in enemies:
-		if e.dead or e.arrived:
+		if e.dead or e.arrived or e.gone:
 			continue
 		var p: Vector3 = e.position
 		var d: float = Vector2(p.x - o.position.x, p.z - o.position.z).length()
-		if d > o.spec["portee"] or d < o.spec["min"]:
+		if e.is_air():
+			if o.kind == "dca" and d <= o.portee:
+				if d < bs:
+					bs = d
+					best = e
+			elif o.kind == "mg" and d < 110.0 and best == null:
+				best = e
+				bs = 5000.0
+			continue
+		if o.kind == "dca":
+			continue
+		if d > o.portee * rmult or d < o.spec["min"]:
 			continue
 		var idx: int = terrain.vis_index(p.x, p.z)
+		var by_obs := false
+		for ob in obs_list:
+			if ob.sees_cell(idx):
+				by_obs = true
+				break
 		var ok: bool = o.sees_cell(idx)
+		if ok and not by_obs:
+			if fog and d > 75.0:
+				ok = false
+			if nuit and d > o.portee * 0.65:
+				ok = false
 		if not ok and o.kind == "art":
-			for ob in obs_list:
-				if ob.sees_cell(idx):
-					ok = true
-					break
+			ok = by_obs
 			if not ok:
 				muet = true
 		if not ok:
@@ -1271,8 +1799,10 @@ func _find_target(o, obs_list: Array):
 		var score := d
 		if o.kind == "mg" and e.kind == "char":
 			score += 1000.0
-		if o.kind == "ac" and e.kind == "inf":
+		if o.kind == "ac" and e.kind != "char":
 			score += 1000.0
+		if e.kind == "assaut" and e.assault_target != null:
+			score -= 60.0
 		if score < bs:
 			bs = score
 			best = e
@@ -1284,27 +1814,60 @@ func _find_target(o, obs_list: Array):
 func _fire(o, e) -> void:
 	o.tirs += 1
 	var tp: Vector3 = e.world_pos() + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+	if e.is_air():
+		if o.kind == "dca":
+			_tracer(o.eye(), tp, tracer_mat, 0.08)
+			if randf() < 0.55:
+				_explosion(tp + Vector3(randf_range(-2, 2), randf_range(-2, 2), 0), 1.2)
+				e.damage(o.spec["dmg_air"])
+		else:
+			_tracer(o.eye(), tp, tracer_mat, 0.05)
+			if randf() < 0.3:
+				e.damage(0.6)
+		if not e.dead and e.air_state == "pique" and not e.bomb_done and e.hp < e.hp_max * 0.5:
+			e.air_state = "degage"
+			_bomb(e.position + Vector3(randf_range(-25, 25), 0, randf_range(-25, 25)), e)
+		return
+	var mult := 1.0
+	if e.is_squad() and regles.has("feu_croise"):
+		e.hit_by[o.get_instance_id()] = t_assaut
+		var n := 0
+		for k in e.hit_by:
+			if t_assaut - float(e.hit_by[k]) < 1.5:
+				n += 1
+		if n >= 2:
+			mult = 1.4
+			stats["croise"] += 1
+		else:
+			mult = 0.45
+			stats["seul"] += 1
 	match o.kind:
 		"mg":
 			_tracer(o.eye(), tp, tracer_mat, 0.05)
-			e.damage(o.spec["dmg_inf"] if e.kind == "inf" else o.spec["dmg_char"])
+			var dm: float = o.spec["dmg_char"] if e.kind == "char" else o.spec["dmg_inf"]
+			if Campagne.a("reibel"):
+				dm *= 1.25
+			e.damage(dm * mult)
 		"ac":
 			_tracer(o.eye(), tp, tracer_mat, 0.12)
 			_explosion(tp, 1.5)
-			e.damage(o.spec["dmg_inf"] if e.kind == "inf" else o.spec["dmg_char"])
+			var dm2: float = o.spec["dmg_char"] if e.kind == "char" else o.spec["dmg_inf"]
+			if Campagne.a("canon47"):
+				dm2 *= 1.25
+			e.damage(dm2 * mult)
 		"art":
 			var impact: Vector3 = e.position + Vector3(randf_range(-4, 4), 0, randf_range(-4, 4))
 			impact.y = terrain.height_at(impact.x, impact.z)
 			_explosion(impact + Vector3(0, 1, 0), 6.0)
 			for x in enemies:
-				if x.dead:
+				if x.dead or x.is_air():
 					continue
 				var d: float = x.position.distance_to(impact)
 				if d < o.spec["aoe"]:
 					var dmg: float = o.spec["dmg"] * (1.0 - d / o.spec["aoe"] * 0.5)
 					if x.kind == "char":
 						dmg *= 0.6
-					x.damage(dmg)
+					x.damage(dmg * (mult if x == e else 1.0))
 
 
 func _tracer(a: Vector3, b: Vector3, m: Material, ttl: float) -> void:
@@ -1390,48 +1953,79 @@ func _end_wave() -> void:
 	_refresh_top()
 	ui.clear_bottom()
 	speed_mult = 1.0
-	var w: Dictionary = D.VAGUES[vague]
-	var txt := "Ennemis arrêtés : [b]%d / %d[/b]   -   percées : [b]%d[/b]\n\n" % [stats["tues"], stats["total"], stats["fuites"]]
+	for a in allies:
+		a.queue_free()
+	allies.clear()
+	var txt := "Ennemis arrêtés : [b]%d / %d[/b]   -   percées : [b]%d[/b] (total %d/%d)\n\n" % [stats["tues"], stats["total"], stats["fuites"], fuites, D.FUITES_MAX]
 	var conseils: Array = []
 	var u: Dictionary = stats["unseen"]
+	var rc: Dictionary = lvl["terrain"]["routes"]
 	for r in u:
 		var moy: float = u[r][0] / max(u[r][1], 1)
 		var f: int = stats["fuites_route"].get(r, 0)
 		if moy > 120.0 or f > 0:
-			var c := "Sur [b]%s[/b], l'ennemi a progressé en moyenne [b]%d m sans être vu[/b] par vos armes" % [D.ITINERAIRES[r], moy]
+			var c := "Sur [b]%s[/b], l'ennemi a progressé en moyenne [b]%d m sans être vu[/b] par vos armes" % [_route_label(r), moy]
 			c += (" (%d percée(s))." % f) if f > 0 else "."
-			match r:
-				"route":
-					c += " Placez un canon antichar face au col et un obstacle à la sortie du pont."
-				"chemin":
-					c += " La forêt le cache : battez la lisière sud, là où il sort du bois."
-				"thalweg":
-					c += " Le ravin est un angle mort : prenez-le de flanc depuis ses bords, ou guidez la tourelle avec un observatoire."
+			if (rc.get(r, []) as Array).has("ravin"):
+				c += " Le ravin est un angle mort : prenez-le de flanc depuis ses bords, ou guidez la tourelle avec un observatoire."
+			elif r == "route":
+				c += " Placez un canon antichar face à l'axe et un obstacle battu par le feu."
+			else:
+				c += " Battez sa sortie à découvert, là où il quitte le couvert."
 			conseils.append(c)
 	if stats["char_fuite"] > 0:
-		conseils.append("Des chars sont passés : seuls les canons antichars et l'artillerie les arrêtent.")
+		conseils.append("Des chars sont passés : seuls les canons antichars, l'artillerie et les mines les arrêtent.")
 	if stats["art_muet"] > 4.0:
 		conseils.append("Votre tourelle de 75 avait des cibles à portée mais ne les voyait pas : il lui faut un observatoire bien placé.")
 		_unlock("observation", false)
 	if not stats["contact"].is_empty():
-		conseils.append("Ouvrage(s) attaqué(s) au contact : %s. Aucun voisin ne battait ses abords : pensez à l'appui mutuel." % ", ".join(stats["contact"]))
+		conseils.append("Attaqué(s) au contact : %s. Aucun voisin ne battait ses abords : pensez à l'appui mutuel." % ", ".join(stats["contact"]))
 		_unlock("appui", false)
+	if regles.has("feu_croise") and stats["seul"] > stats["croise"] * 2:
+		conseils.append("La plupart de vos tirs venaient d'une seule arme (dégâts réduits à 45 %). Croisez les feux : deux armes sur la même zone, depuis deux directions.")
+	if not stats["vide"].is_empty():
+		conseils.append("À court de munitions : %s. Un dépôt à moins de 120 m les aurait ravitaillés." % ", ".join(stats["vide"].keys()))
+	if not stats["sans_courant"].is_empty():
+		conseils.append("Sans courant : %s. Placez une usine électrique à moins de 170 m." % ", ".join(stats["sans_courant"].keys()))
+	if not stats["epuises"].is_empty():
+		conseils.append("Garnison épuisée (tir deux fois moins rapide) : %s. Un casernement à moins de 170 m la nourrit." % ", ".join(stats["epuises"].keys()))
+	if stats["obus"] > 0:
+		conseils.append("L'artillerie ennemie a frappé %d fois (%s) : ces ouvrages étaient vus depuis la tour d'observation. Camouflez-les ou abritez-les derrière le relief." % [stats["obus"], ", ".join(stats["obus_cibles"])])
+	if stats["bombes"] > 0:
+		conseils.append("Des bombes ont touché vos ouvrages %d fois. Placez de la DCA près de ce qu'elle doit protéger." % stats["bombes"])
+	if stats["ponts_retablis"] > 0:
+		conseils.append("Le génie ennemi a rétabli %d pont(s). Abattez les pontonniers sur la berge : battez les têtes de pont." % stats["ponts_retablis"])
+	if regles.has("contre_attaque") and contre_dispo and stats["fuites"] > 0:
+		conseils.append("Vous n'avez pas lancé la contre-attaque alors que l'ennemi perçait. Elle est là pour ça.")
 	if conseils.is_empty():
 		conseils.append("Dispositif solide : l'ennemi a été vu et battu sur tout son parcours. Bravo, mon commandant.")
 	txt += "[b]Retour d'expérience :[/b]\n- " + "\n- ".join(conseils)
-	if vague + 1 < D.VAGUES.size():
-		credits += D.CREDITS_PAR_VAGUE
-		txt += "\n\nRenforts : [b]+%d crédits[/b]. Prochaine vague : [b]%s[/b]." % [D.CREDITS_PAR_VAGUE, D.VAGUES[vague + 1]["nom"]]
-		ui.show_popup("Vague %d repoussée : %s" % [vague + 1, w["nom"]], txt, "Renforcer le secteur", "next")
+	if vague + 1 < N.NB_VAGUES:
+		var renf := 25 + (10 if Campagne.a("intendance") else 0)
+		if epreuves.has("penurie"):
+			renf = int(renf / 2)
+		credits += renf
+		txt += "\n\nRenforts : [b]+%d crédits[/b]." % renf
+		ui.show_popup("Vague %d/%d repoussée" % [vague + 1, N.NB_VAGUES], txt, "Renforcer le secteur", "next")
 	else:
+		var nb := 1 + (1 if fuites <= 2 else 0) + (1 if fuites == 0 else 0)
+		var avant: int = Campagne.etoiles[Campagne.niveau]
+		Campagne.gagner(Campagne.niveau, nb)
 		var grade := "Secteur tenu de justesse."
 		if fuites == 0:
 			grade = "Citation à l'ordre de l'armée : aucune percée !"
 		elif fuites <= 2:
 			grade = "Secteur tenu. Belle défense."
-		txt += "\n\n[b]%s[/b]" % grade
+		txt += "\n\n[b]%s[/b]  %s" % [grade, "★".repeat(nb) + "☆".repeat(3 - nb)]
+		if nb > avant:
+			txt += "\n+%d étoile(s) à dépenser dans l'arsenal de modernisation." % (nb - avant)
 		phase = Phase.FIN
-		ui.show_popup("Victoire : le secteur a tenu", txt, "Rejouer", "restart")
+		if Campagne.niveau + 1 < N.NIVEAUX.size():
+			txt += "\n\nSecteur suivant débloqué : [b]%s[/b] (%s)." % [N.NIVEAUX[Campagne.niveau + 1]["nom"], N.NIVEAUX[Campagne.niveau + 1]["notion"]]
+			ui.show_popup("Victoire : %s a tenu" % lvl["nom"], txt, "Secteur suivant", "suivant")
+		else:
+			txt += "\n\n[b]La campagne est terminée. Vous avez tenu la ligne.[/b]"
+			ui.show_popup("Victoire finale", txt, "Campagne", "campagne")
 	_refresh_top()
 
 
@@ -1440,19 +2034,25 @@ func _after_debrief() -> void:
 	for e in enemies:
 		e.queue_free()
 	enemies.clear()
-	# réparation partielle
+	# réparation partielle et ravitaillement
+	var mun := regles.has("munitions")
 	for o in ouvrages:
 		if not o.detruit and not o.is_obstacle():
 			o.hp = min(o.hp_max, o.hp + o.hp_max * 0.5)
 			o._update_bar()
+		if o.ammo_max > 0.0:
+			if not mun or _support_near(o, "depot"):
+				o.ammo = o.ammo_max
+			else:
+				o.ammo = minf(o.ammo_max, o.ammo + o.ammo_max * 0.25)
 	_start_fortify()
 
 
 func _defeat() -> void:
 	phase = Phase.FIN
 	ui.clear_bottom()
-	var txt := "L'ennemi a percé %d fois : le village est tombé.\n\nRelisez votre carnet : où l'ennemi passait-il sans être vu ? Utilisez les jumelles et les champs de tir pour supprimer les angles morts sur ses itinéraires." % fuites
-	ui.show_popup("Le secteur est percé", txt, "Recommencer", "restart")
+	var txt := "L'ennemi a percé %d fois : le village est tombé.\n\nNotion de ce secteur : [b]%s[/b]. Relisez votre carnet, puis observez aux jumelles et avec les champs de tir où l'ennemi passait sans être vu." % [fuites, lvl["notion"]]
+	ui.show_popup("Le secteur est percé", txt, "Recommencer le secteur", "rejouer")
 	_refresh_top()
 
 
@@ -1466,10 +2066,131 @@ func _enter_tree() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="):
 			_shot_path = a.substr(7)
+		if a.begins_with("--niveau="):
+			Campagne.niveau = int(a.substr(9))
+
+
+func _auto_place() -> void:
+	credits = 2000
+	var front: float = lvl["terrain"]["front"]
+	var vz: float = lvl["terrain"]["village"].y
+	var zline: float = clamp(front + 70.0, front + 20.0, vz - 60.0)
+	var plan: Array = []
+	for r in ["route", "chemin", "champ"]:
+		var pts: PackedVector2Array = terrain.routes[r]
+		var best := pts[0]
+		for k in range(pts.size() - 1):
+			for t in 10:
+				var q := pts[k].lerp(pts[k + 1], t / 10.0)
+				if abs(q.y - zline) < abs(best.y - zline):
+					best = q
+		plan.append(["mg", best + Vector2(22, 8), 0.3])
+		plan.append(["mg", best + Vector2(-22, 8), -0.3])
+		plan.append(["ac", best + Vector2(0, 30), 0.0])
+		plan.append(["barb", best + Vector2(0, -15), 0.0])
+		plan.append(["mines", best + Vector2(0, -30), 0.0])
+	var c := Vector2(0, zline + 45.0)
+	plan.append(["art", c, 0.0])
+	plan.append(["obs", Vector2(-30, zline + 10.0), 0.0])
+	plan.append(["depot", c + Vector2(40, 0), 0.0])
+	plan.append(["centrale", c + Vector2(-40, 0), 0.0])
+	plan.append(["caserne", c + Vector2(0, 25), 0.0])
+	plan.append(["dca", c + Vector2(70, -10), 0.0])
+	plan.append(["dca", c + Vector2(-70, -10), 0.0])
+	for spec in plan:
+		if not lvl["ouvrages"].has(spec[0]):
+			continue
+		_start_placement(spec[0])
+		if ghost == null:
+			continue
+		ghost.rotation.y = spec[2]
+		var placed := false
+		for tries in 12:
+			_place_ghost_at(spec[1] + Vector2(randf_range(-1, 1), randf_range(-1, 1)) * tries * 4.0)
+			if _placement_error() == "":
+				placed = true
+				break
+		if placed:
+			_update_ghost()
+			_validate_placement()
+		else:
+			_cancel_placement()
+		ui.popup_center.visible = false
+	for o in ouvrages:
+		if not o.is_obstacle():
+			o.set_camo(true)
 
 
 func _debug_setup(scenario: String) -> void:
 	match scenario:
+		"camp":
+			ui.show_campagne()
+		"air", "contre":
+			_debug_setup("niv3d")
+			vague = 5
+			_start_assault()
+			for k in (520 if scenario == "contre" else 150):
+				if scenario == "contre" and k == 300:
+					_launch_contre()
+				_assaut_step(1.0 / 15.0)
+			var tgt = null
+			if scenario == "air":
+				for e in enemies:
+					if e.is_air() and not e.dead:
+						tgt = e
+						break
+			else:
+				tgt = allies[0] if not allies.is_empty() else null
+			if tgt != null:
+				combat_ref = tgt
+				_set_cam("combat")
+				combat_dist = 30.0
+				if overlay_on:
+					_toggle_overlay()
+		"arsenal":
+			Campagne.points = 3
+			ui.show_arsenal()
+		"intro":
+			_start_game()
+		"niv", "niv3d":
+			_start_game()
+			ui.popup_center.visible = false
+			_start_fortify()
+			ui.popup_center.visible = false
+			_auto_place()
+			if scenario == "niv":
+				_set_cam("carte")
+				map_focus = Vector2(0, 0)
+				map_height = 330.0
+			else:
+				cmd.position = Vector3(lvl["start"].x, 0, lvl["start"].y)
+				cmd.snap()
+				pitch = -0.25
+				dist = 30.0
+		"sim":
+			_start_game()
+			ui.popup_center.visible = false
+			_start_fortify()
+			_auto_place()
+			var res: Array = []
+			for w in N.NB_VAGUES:
+				ui.popup_center.visible = false
+				_start_assault()
+				var k := 0
+				while phase == Phase.ASSAUT and k < 40000:
+					if contre_dispo and t_assaut > 30.0:
+						_launch_contre()
+					_assaut_step(1.0 / 15.0)
+					k += 1
+				res.append("v%d:%d/%d f%d" % [w + 1, stats.get("tues", 0), stats.get("total", 0), stats.get("fuites", 0)])
+				if phase == Phase.FIN:
+					break
+				_after_debrief()
+			var alive := 0
+			for o in ouvrages:
+				if not o.detruit and not o.is_obstacle():
+					alive += 1
+			print("SIM niveau=", Campagne.niveau, " ", " ".join(res), " fuites=", fuites, " ouvrages=", alive, "/", ouvrages.size(), " ep=", epreuves, " stats=", stats)
 		"reco":
 			_start_game()
 			ui.popup_center.visible = false

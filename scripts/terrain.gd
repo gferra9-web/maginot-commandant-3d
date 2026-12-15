@@ -17,6 +17,8 @@ var noise := FastNoiseLite.new()
 var noise2 := FastNoiseLite.new()
 var routes := {} # nom -> PackedVector2Array
 var bridge_pos := Vector2.ZERO
+var bridges: Array = []
+var cfg: Dictionary = {}
 var ground_img: Image
 var overlay_img: Image
 var overlay_tex: ImageTexture
@@ -25,19 +27,22 @@ var tree_spots: Array = [] # Vector2 des arbres, pour éviter d'y bâtir
 var flags := {} # clé -> Node3D
 
 
-func build() -> void:
-	noise.seed = 1940
+func build(c: Dictionary) -> void:
+	cfg = c
+	noise.seed = int(cfg.get("seed", 1940))
 	noise.frequency = 0.008
 	noise.fractal_octaves = 4
-	noise2.seed = 512
+	noise2.seed = 512 + int(cfg.get("seed", 0))
 	noise2.frequency = 0.03
 	_build_routes()
 	_build_heights()
+	_build_bridges_pos()
 	_build_ground_image()
 	_build_mesh()
 	_build_outer()
-	_build_water()
-	_build_bridge()
+	if has_river():
+		_build_water()
+	_build_bridges()
 	_build_trees()
 	_build_village()
 	_build_farm()
@@ -45,38 +50,55 @@ func build() -> void:
 
 # ---------------------------------------------------------------- relief
 
+func has_river() -> bool:
+	return not (cfg.get("river", {}) as Dictionary).is_empty()
+
+
+func river_deep() -> bool:
+	return has_river() and bool(cfg["river"].get("deep", false))
+
+
 func river_z(x: float) -> float:
-	return -66.0 + 13.0 * sin(x * 0.021) + 6.0 * sin(x * 0.05 + 1.3)
+	if not has_river():
+		return 1e6
+	var r: Dictionary = cfg["river"]
+	return r["z"] + r["a1"] * sin(x * r["f1"]) + r["a2"] * sin(x * r["f2"] + 1.3)
 
 
-func ravine_x(z: float) -> float:
-	return 112.0 + 9.0 * sin(z * 0.035)
+func ravine_x(z: float, i := 0) -> float:
+	var rv: Dictionary = cfg["ravines"][i]
+	return rv["x"] + rv["amp"] * sin(z * rv["f"])
 
 
 func raw_height(x: float, z: float) -> float:
-	var dr := z - river_z(x)
-	var near_river := exp(-pow(dr / 22.0, 2))
-	var h := 10.0
-	h += noise.get_noise_2d(x, z) * 5.0 * (1.0 - 0.8 * near_river)
+	var h: float = cfg.get("base", 10.0)
+	var near_river := 0.0
+	var dr := 1e6
+	if has_river():
+		dr = z - river_z(x)
+		near_river = exp(-pow(dr / 22.0, 2))
+	h += noise.get_noise_2d(x, z) * float(cfg.get("noise", 5.0)) * (1.0 - 0.8 * near_river)
 	h += 2.0 * sin(x * 0.012) * cos(z * 0.015)
-	# crête défensive, col au centre
-	var col := 1.0 - 0.62 * exp(-pow(x / 36.0, 2))
-	h += 21.0 * col * exp(-pow((z - 36.0) / 40.0, 2))
-	# plateau arrière
+	for rd in cfg.get("ridges", []):
+		var col := 1.0 - float(rd["col"]) * exp(-pow((x - float(rd["col_x"])) / float(rd["col_w"]), 2))
+		h += float(rd["h"]) * col * exp(-pow((z - float(rd["z"])) / float(rd["w"]), 2))
 	h += 6.0 * smoothstep(60.0, 200.0, z)
-	# butte d'observation
-	h += 15.0 * exp(-(pow((x + 150.0) / 30.0, 2) + pow((z - 95.0) / 30.0, 2)))
-	# colline côté ennemi
-	h += 10.0 * exp(-(pow((x - 60.0) / 50.0, 2) + pow((z + 175.0) / 40.0, 2)))
-	# vallée et lit de la rivière
-	h -= 9.0 * exp(-pow(dr / 30.0, 2))
-	h -= 7.0 * exp(-pow(dr / 7.0, 2))
-	# thalweg
-	if z > -100.0 and z < 150.0:
-		var fade := smoothstep(-100.0, -62.0, z) * (1.0 - smoothstep(105.0, 145.0, z))
-		var dx := x - ravine_x(z)
-		h -= 15.0 * fade * exp(-pow(dx / 13.0, 2))
-	# bords de carte relevés (cadre)
+	for hl in cfg.get("hills", []):
+		h += float(hl[3]) * exp(-(pow((x - float(hl[0])) / float(hl[2]), 2) + pow((z - float(hl[1])) / float(hl[2]), 2)))
+	if has_river():
+		var deep := river_deep()
+		var w: float = cfg["river"].get("w", 7.0)
+		h -= (11.0 if deep else 9.0) * exp(-pow(dr / (40.0 if deep else 30.0), 2))
+		h -= (9.0 if deep else 7.0) * exp(-pow(dr / w, 2))
+	var rvs: Array = cfg.get("ravines", [])
+	for i in rvs.size():
+		var rv: Dictionary = rvs[i]
+		var z0: float = rv["z0"]
+		var z1: float = rv["z1"]
+		if z > z0 and z < z1:
+			var fade := smoothstep(z0, z0 + 38.0, z) * (1.0 - smoothstep(z1 - 45.0, z1 - 5.0, z))
+			var dx := x - ravine_x(z, i)
+			h -= float(rv["depth"]) * fade * exp(-pow(dx / float(rv["w"]), 2))
 	var edge: float = max(abs(x), abs(z))
 	h += 12.0 * smoothstep(200.0, 240.0, edge)
 	return h
@@ -113,7 +135,17 @@ func walk_height(x: float, z: float) -> float:
 
 
 func on_bridge(x: float, z: float) -> bool:
-	return abs(x - bridge_pos.x) < 4.0 and abs(z - bridge_pos.y) < BRIDGE_HALF_LEN
+	return bridge_at(x, z) != null
+
+
+func bridge_at(x: float, z: float, any := false):
+	for b in bridges:
+		if not b["intact"] and not any:
+			continue
+		var d: Vector2 = (Vector2(x, z) - b["pos"]).rotated(-float(b["ang"]))
+		if abs(d.x) < 4.0 and abs(d.y) < float(b["half"]):
+			return b
+	return null
 
 
 func normal_at(x: float, z: float) -> Vector3:
@@ -139,10 +171,11 @@ func is_forest(x: float, z: float) -> bool:
 
 func _forest_value(x: float, z: float) -> float:
 	var n := noise2.get_noise_2d(x * 1.2, z * 1.2) * 0.35
-	var a := 1.0 - (pow((x + 125.0) / 82.0, 2) + pow((z + 8.0) / 42.0, 2))
-	var b := 1.0 - (pow((x - 172.0) / 34.0, 2) + pow((z - 10.0) / 58.0, 2))
-	var c := 1.0 - (pow((x + 40.0) / 46.0, 2) + pow((z + 178.0) / 26.0, 2))
-	return max(a, max(b, c)) + n
+	var best := -1e9
+	for f in cfg.get("forests", []):
+		var v := 1.0 - (pow((x - float(f[0])) / float(f[2]), 2) + pow((z - float(f[1])) / float(f[3]), 2))
+		best = max(best, v)
+	return best + n
 
 
 ## Ligne de vue entre deux points 3D (relief + couvert forestier).
@@ -168,22 +201,56 @@ func los(a: Vector3, b: Vector3) -> bool:
 # ---------------------------------------------------------------- itinéraires
 
 func _build_routes() -> void:
-	routes["route"] = PackedVector2Array([
-		Vector2(-12, -250), Vector2(2, -180), Vector2(10, -115), Vector2(9, -40),
-		Vector2(2, 15), Vector2(0, 60), Vector2(6, 105), Vector2(0, 148)])
-	routes["chemin"] = PackedVector2Array([
-		Vector2(-205, -250), Vector2(-172, -165), Vector2(-138, -95), Vector2(-124, -40),
-		Vector2(-112, 10), Vector2(-84, 62), Vector2(-46, 112), Vector2(-8, 150)])
-	var th := PackedVector2Array([Vector2(172, -250), Vector2(150, -165), Vector2(122, -100)])
-	var z := -76.0
-	while z <= 104.0:
-		th.append(Vector2(ravine_x(z), z))
-		z += 18.0
-	th.append(Vector2(80, 132))
-	th.append(Vector2(10, 152))
-	routes["thalweg"] = th
-	var bz := river_z(9.5)
-	bridge_pos = Vector2(9.5, bz)
+	var rc: Dictionary = cfg["routes"]
+	for key in rc:
+		var pts := PackedVector2Array()
+		for item in rc[key]:
+			if item is String and item == "ravin":
+				var rv: Dictionary = cfg["ravines"][0]
+				var z: float = float(rv["z0"]) + 24.0
+				while z <= float(rv["z1"]) - 40.0:
+					pts.append(Vector2(ravine_x(z, 0), z))
+					z += 18.0
+			else:
+				pts.append(Vector2(item[0], item[1]))
+		routes[key] = pts
+
+
+## Ponts : là où les itinéraires listés franchissent la rivière.
+func _build_bridges_pos() -> void:
+	bridges.clear()
+	if not has_river():
+		return
+	for key in cfg.get("ponts", []):
+		var pts: PackedVector2Array = routes[key]
+		for k in range(pts.size() - 1):
+			var a := pts[k]
+			var b := pts[k + 1]
+			var fa := a.y - river_z(a.x)
+			var fb := b.y - river_z(b.x)
+			if fa * fb > 0.0:
+				continue
+			var lo := 0.0
+			var hi := 1.0
+			for it in 24:
+				var m := (lo + hi) * 0.5
+				var pm := a.lerp(b, m)
+				if (pm.y - river_z(pm.x)) * fa > 0.0:
+					lo = m
+				else:
+					hi = m
+			var pos := a.lerp(b, lo)
+			var dir := (b - a).normalized()
+			var half := 8.0
+			for sgn in [-1.0, 1.0]:
+				for d in range(1, 60):
+					var q: Vector2 = pos + dir * d * sgn
+					if raw_height(q.x, q.y) < WATER_Y + 0.6:
+						half = maxf(half, d + 4.0)
+			bridges.append({"pos": pos, "route": key, "ang": atan2(-dir.x, dir.y), "intact": true, "node": null, "rebuild": 0.0, "half": half})
+			break
+	if not bridges.is_empty():
+		bridge_pos = bridges[0]["pos"]
 
 
 func _seg_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
@@ -421,18 +488,41 @@ func _add_box(parent: Node3D, size: Vector3, pos: Vector3, m: Material, rot_y :=
 	return mi
 
 
-func _build_bridge() -> void:
+func _build_bridges() -> void:
+	for b in bridges:
+		_build_bridge(b)
+
+
+func _build_bridge(b: Dictionary) -> void:
+	if b["node"] != null:
+		b["node"].queue_free()
 	var stone := mat_color(Color(0.55, 0.52, 0.47))
 	var wood := mat_color(Color(0.36, 0.27, 0.18))
 	var n := Node3D.new()
 	n.name = "Pont"
-	n.position = Vector3(bridge_pos.x, WATER_Y, bridge_pos.y)
+	var p: Vector2 = b["pos"]
+	n.position = Vector3(p.x, WATER_Y, p.y)
+	n.rotation.y = -float(b["ang"])
 	add_child(n)
-	_add_box(n, Vector3(7.0, 0.6, BRIDGE_HALF_LEN * 2.0 + 2.0), Vector3(0, 1.3, 0), wood)
-	for side in [-1, 1]:
-		_add_box(n, Vector3(0.3, 0.9, BRIDGE_HALF_LEN * 2.0 + 2.0), Vector3(side * 3.4, 2.0, 0), wood)
-	for k in [-1, 0, 1]:
-		_add_box(n, Vector3(6.0, 4.0, 1.4), Vector3(0, -0.8, k * 9.0), stone)
+	var half: float = b["half"]
+	var np := int(half / 9.0)
+	for k in range(-np, np + 1):
+		_add_box(n, Vector3(6.0, 7.0, 1.4), Vector3(0, -2.3, k * 9.0), stone)
+	if b["intact"]:
+		_add_box(n, Vector3(7.0, 0.6, half * 2.0 + 2.0), Vector3(0, 1.3, 0), wood)
+		for side in [-1, 1]:
+			_add_box(n, Vector3(0.3, 0.9, half * 2.0 + 2.0), Vector3(side * 3.4, 2.0, 0), wood)
+	else:
+		var black := mat_color(Color(0.15, 0.13, 0.11))
+		for k in [-1, 1]:
+			var piece := _add_box(n, Vector3(7.0, 0.6, 8.0), Vector3(0, 0.6, k * (half - 3.0)), black)
+			piece.rotation.x = k * 0.25
+	b["node"] = n
+
+
+func set_bridge(b: Dictionary, intact: bool) -> void:
+	b["intact"] = intact
+	_build_bridge(b)
 
 
 func _build_trees() -> void:
@@ -457,7 +547,7 @@ func _build_trees() -> void:
 		var horizontal := rng.randf() < 0.5
 		for s in 10:
 			var p := Vector2(hx + (s * 4.0 if horizontal else 0.0), hz + (0.0 if horizontal else s * 4.0))
-			if raw_height(p.x, p.y) > WATER_Y + 1.5 and route_dist(p) > 6.0 and abs(p.y - 36.0) > 25.0:
+			if raw_height(p.x, p.y) > WATER_Y + 1.5 and route_dist(p) > 6.0 and p.y > -60.0:
 				spots.append(p)
 	# arbres isolés
 	for k in 160:
@@ -578,14 +668,17 @@ func _build_village() -> void:
 	rng.seed = 7
 	var walls := [Color(0.86, 0.82, 0.72), Color(0.80, 0.74, 0.62), Color(0.90, 0.88, 0.82), Color(0.75, 0.70, 0.62)]
 	var roofs := [Color(0.55, 0.25, 0.18), Color(0.45, 0.22, 0.16), Color(0.35, 0.33, 0.33)]
+	var vc: Vector2 = cfg.get("village", Vector2(0, 150))
+	var off := vc - Vector2(0, 150)
 	var lots := [Vector2(-16, 140), Vector2(-17, 156), Vector2(15, 138), Vector2(17, 154), Vector2(-15, 172),
 		Vector2(16, 170), Vector2(-34, 150), Vector2(34, 160), Vector2(-30, 168), Vector2(30, 176), Vector2(-2, 186)]
-	for p in lots:
+	for p0 in lots:
+		var p: Vector2 = p0 + off
 		var rot := (PI * 0.5 if abs(p.x) < 25 else 0.0) + rng.randf_range(-0.08, 0.08)
 		_house(v, p, rot, rng.randf_range(6, 9), rng.randf_range(8, 11), rng.randf_range(3.5, 5.5),
 			walls[rng.randi() % walls.size()], roofs[rng.randi() % roofs.size()])
 	# église
-	var c := Vector2(-2, 166)
+	var c := Vector2(-2, 166) + off
 	var y := height_at(c.x, c.y)
 	var stone := mat_color(Color(0.72, 0.68, 0.6))
 	var ch := Node3D.new()
@@ -617,9 +710,17 @@ func _build_farm() -> void:
 	var f := Node3D.new()
 	f.name = "Ferme"
 	add_child(f)
-	_house(f, Vector2(-28, -140), 0.3, 8, 14, 4.5, Color(0.78, 0.72, 0.62), Color(0.45, 0.25, 0.18))
-	_house(f, Vector2(-40, -128), 1.8, 7, 12, 4.0, Color(0.60, 0.50, 0.40), Color(0.35, 0.33, 0.33))
-	_house(f, Vector2(150, 175), 0.1, 8, 12, 4.0, Color(0.82, 0.78, 0.70), Color(0.50, 0.24, 0.17))
+	var cands := [[Vector2(-28, -140), 0.3], [Vector2(40, -150), 1.4], [Vector2(150, 175), 0.1], [Vector2(-150, 170), 0.5], [Vector2(-90, 140), 1.2]]
+	var n := 0
+	for c in cands:
+		var p: Vector2 = c[0]
+		if route_dist(p) < 14.0 or is_forest(p.x, p.y) or raw_height(p.x, p.y) < WATER_Y + 2.0 or abs(p.y - river_z(p.x)) < 25.0:
+			continue
+		_house(f, p, c[1], 8, 14, 4.5, Color(0.78, 0.72, 0.62), Color(0.45, 0.25, 0.18))
+		_house(f, p + Vector2(-12, 10).rotated(c[1]), c[1] + 1.5, 7, 12, 4.0, Color(0.60, 0.50, 0.40), Color(0.35, 0.33, 0.33))
+		n += 1
+		if n >= 3:
+			break
 
 
 ## Fanion de reconnaissance (pédagogie)

@@ -21,6 +21,16 @@ var turret: Node3D
 var camo_node: Node3D
 var hp_bar: MeshInstance3D
 var _concrete: StandardMaterial3D
+var portee := 0.0
+var cadence := 1.0
+var ammo := 0.0
+var ammo_max := 0.0
+var powered := true
+var fed := true
+var charges := 0
+var ring: MeshInstance3D
+
+const AMMO := {"mg": [260.0, 5.0], "ac": [26.0, 0.5], "art": [18.0, 0.3], "dca": [90.0, 2.0]}
 
 
 func setup(k: String, is_ghost := false) -> void:
@@ -28,12 +38,78 @@ func setup(k: String, is_ghost := false) -> void:
 	spec = D.OUVRAGES[k]
 	ghost = is_ghost
 	hp_max = spec.get("hp", 0.0)
+	if Campagne.a("beton"):
+		hp_max *= 1.25
 	hp = hp_max
+	portee = spec.get("portee", 0.0)
+	if Campagne.a("periscope") and (k == "mg" or k == "ac" or k == "art" or k == "obs" or k == "dca"):
+		portee *= 1.15
+	cadence = spec.get("cadence", 1.0)
+	if k == "art" and Campagne.a("eclipse"):
+		cadence *= 0.8
+	if k == "dca" and Campagne.a("dca_rapide"):
+		cadence /= 1.3
+	if AMMO.has(k):
+		ammo_max = AMMO[k][0]
+		ammo = ammo_max
+	charges = int(spec.get("charges", 0))
 	_build_model()
 
 
 func is_obstacle() -> bool:
-	return kind == "barb" or kind == "rails"
+	return kind == "barb" or kind == "rails" or kind == "mines"
+
+
+func is_support() -> bool:
+	return kind == "depot" or kind == "centrale" or kind == "caserne"
+
+
+func is_shooter() -> bool:
+	return kind == "mg" or kind == "ac" or kind == "art" or kind == "dca"
+
+
+func needs_power() -> bool:
+	return kind == "art" or kind == "obs" or kind == "dca"
+
+
+func ammo_rate() -> float:
+	return AMMO[kind][1] if AMMO.has(kind) else 0.0
+
+
+func status_text() -> String:
+	var t: Array = []
+	if not powered:
+		t.append("sans courant")
+	if not fed:
+		t.append("garnison épuisée")
+	if ammo_max > 0.0 and ammo < 1.0:
+		t.append("plus de munitions")
+	return ", ".join(t)
+
+
+## Cercle au sol : rayon d'action (ravitaillement, DCA, mines).
+func show_ring(v: bool) -> void:
+	if ring == null:
+		var r: float = portee if (is_support() or kind == "dca") else float(spec.get("rayon", 0.0))
+		if r <= 0.0:
+			return
+		ring = MeshInstance3D.new()
+		var t := TorusMesh.new()
+		t.inner_radius = r - 0.9
+		t.outer_radius = r
+		t.rings = 64
+		t.ring_segments = 3
+		ring.mesh = t
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = {"depot": Color(1.0, 0.6, 0.15), "centrale": Color(1.0, 0.95, 0.2), "caserne": Color(0.75, 0.55, 1.0), "dca": Color(0.4, 0.85, 1.0)}.get(kind, Color(1, 0.3, 0.3))
+		m.no_depth_test = true
+		ring.material_override = m
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.scale = Vector3(1, 0.2, 1)
+		ring.position.y = 1.5
+		add_child(ring)
+	ring.visible = v
 
 
 func eye() -> Vector3:
@@ -57,14 +133,14 @@ func in_range(p: Vector3) -> bool:
 
 
 func update_vis(terrain: Node3D) -> void:
-	if is_obstacle():
+	if is_obstacle() or is_support() or kind == "dca":
 		vis = PackedByteArray()
 		return
-	vis = terrain.compute_vis(eye(), rotation.y, spec.get("arc", 360.0), spec.get("min", 0.0), spec.get("portee", 0.0))
+	vis = terrain.compute_vis(eye(), rotation.y, spec.get("arc", 360.0), spec.get("min", 0.0), portee)
 
 
 func sees_cell(idx: int) -> bool:
-	return vis.size() > 0 and vis[idx] == 2 and not detruit
+	return vis.size() > 0 and vis[idx] == 2 and not detruit and powered
 
 
 func set_ghost_valid(valid: bool) -> void:
@@ -207,6 +283,65 @@ func _build_model() -> void:
 				s.rotation.y = a
 			var pole := _cyl(model, 0.03, 0.03, 1.6, Vector3(0.4, 3.4, 0), steel, 5)
 			pole.name = "Periscope"
+		"dca":
+			_cyl(model, 3.2, 3.8, 0.9, Vector3(0, 0.1, 0), earth, 12)
+			_cyl(model, 2.4, 2.6, 0.7, Vector3(0, 0.6, 0), _concrete, 14)
+			turret = Node3D.new()
+			turret.position = Vector3(0, 1.0, 0)
+			model.add_child(turret)
+			_box(turret, Vector3(1.6, 0.5, 1.6), Vector3(0, 0.25, 0), steel)
+			_box(turret, Vector3(1.4, 1.0, 0.1), Vector3(0, 0.8, -0.6), steel)
+			for sx in [-0.25, 0.25]:
+				var g := _cyl(turret, 0.05, 0.07, 2.6, Vector3(sx, 1.6, -0.8), steel, 6)
+				g.rotation.x = PI * 0.5 - 0.9
+		"depot":
+			_box(model, Vector3(9.0, 1.0, 7.0), Vector3(0, -0.1, 0), earth)
+			_box(model, Vector3(7.0, 2.6, 5.0), Vector3(0, 0.9, 0), _concrete)
+			_box(model, Vector3(2.2, 1.8, 0.2), Vector3(0, 0.6, 2.52), dark)
+			var wood2 := _m(Color(0.40, 0.30, 0.18))
+			for k in 3:
+				_box(model, Vector3(1.0, 0.6, 0.7), Vector3(-2.5 + k * 1.2, 0.3, 3.4), wood2)
+			_box(model, Vector3(1.0, 0.6, 0.7), Vector3(-1.9, 0.9, 3.4), wood2)
+		"centrale":
+			_box(model, Vector3(10.0, 1.0, 8.0), Vector3(0, -0.1, 0), earth)
+			_box(model, Vector3(8.0, 4.0, 6.0), Vector3(0, 1.6, 0), _concrete)
+			_box(model, Vector3(8.6, 0.5, 6.6), Vector3(0, 3.8, 0), _concrete)
+			_cyl(model, 0.5, 0.6, 4.0, Vector3(2.6, 5.5, 1.5), _m(Color(0.35, 0.30, 0.28)), 8)
+			var yel := _m(Color(0.9, 0.75, 0.1))
+			_box(model, Vector3(1.2, 1.2, 0.1), Vector3(0, 2.6, -3.05), yel)
+			for k in 2:
+				_box(model, Vector3(0.8, 0.5, 0.1), Vector3(-2.5 + k * 5.0, 2.4, -3.05), dark)
+		"caserne":
+			_box(model, Vector3(13.0, 1.0, 7.0), Vector3(0, -0.1, 0), earth)
+			_box(model, Vector3(11.0, 3.0, 5.0), Vector3(0, 1.1, 0), _m(Color(0.72, 0.66, 0.55)))
+			var pm := PrismMesh.new()
+			pm.size = Vector3(11.6, 1.8, 5.6)
+			var rf := MeshInstance3D.new()
+			rf.mesh = pm
+			rf.material_override = _m(Color(0.42, 0.24, 0.17))
+			rf.position = Vector3(0, 3.5, 0)
+			rf.rotation.y = PI * 0.5
+			rf.scale = Vector3(5.6 / 11.6, 1, 11.6 / 5.6)
+			model.add_child(rf)
+			for k in 4:
+				_box(model, Vector3(0.9, 0.9, 0.1), Vector3(-4.0 + k * 2.6, 1.6, -2.52), dark)
+			_cyl(model, 0.25, 0.3, 1.6, Vector3(3.5, 4.4, 0.8), _m(Color(0.5, 0.3, 0.25)), 6)
+		"mines":
+			var soil := _m(Color(0.30, 0.25, 0.18))
+			var wood3 := _m(Color(0.40, 0.30, 0.18))
+			var red := _m(Color(0.75, 0.12, 0.1))
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 5
+			for k in 9:
+				var a := rng.randf() * TAU
+				var r := rng.randf_range(1.0, 8.0)
+				var mound := _cyl(model, 0.35, 0.5, 0.18, Vector3(sin(a) * r, 0.05, cos(a) * r), soil, 8)
+				mound.name = "Mine"
+			for k in 4:
+				var a := k * TAU / 4.0 + 0.4
+				_box(model, Vector3(0.1, 1.2, 0.1), Vector3(sin(a) * 9.5, 0.6, cos(a) * 9.5), wood3)
+				var sign := _box(model, Vector3(0.7, 0.5, 0.05), Vector3(sin(a) * 9.5, 1.2, cos(a) * 9.5), red)
+				sign.rotation.y = a
 		"barb":
 			var wood := _m(Color(0.32, 0.24, 0.16))
 			var wire := _m(Color(0.25, 0.25, 0.25), 0.6, 0.7)
@@ -240,7 +375,7 @@ func _build_model() -> void:
 		model.add_child(camo_node)
 		var net := _m(Color(0.30, 0.34, 0.18))
 		var sm := SphereMesh.new()
-		sm.radius = 5.5 if kind != "obs" else 2.6
+		sm.radius = 2.6 if kind == "obs" else (7.5 if kind == "caserne" else 5.5)
 		sm.height = 3.4 if kind != "obs" else 2.0
 		sm.is_hemisphere = true
 		sm.radial_segments = 10
@@ -268,6 +403,7 @@ func _build_model() -> void:
 			add_child(hp_bar)
 	if ghost:
 		set_ghost_valid(true)
+		show_ring(true)
 
 
 var label: Label3D
@@ -289,7 +425,9 @@ func set_label(v: bool) -> void:
 		label.outline_size = 10
 		label.position.y = 7.0
 		add_child(label)
-	label.visible = v
+	var st := status_text()
+	label.text = label_text() + ("\n(" + st + ")" if st != "" and not detruit else "")
+	label.visible = v or (st != "" and not detruit and not ghost)
 	label.modulate = Color(0.6, 0.6, 0.6) if detruit else sector_color().lerp(Color.WHITE, 0.45)
 
 

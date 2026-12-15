@@ -23,24 +23,123 @@ var soldiers: Array = []
 var walk_t := 0.0
 var flash: MeshInstance3D
 var flash_t := 0.0
+var ally := false          # char français de contre-attaque
+var assault_target = null  # ouvrage visé par un groupe d'assaut
+var waiting := false       # bloqué devant un pont détruit
+var hit_by := {}           # ouvrage -> instant du dernier coup (tirs croisés)
+# avion
+var air_target = null
+var air_state := "approche"
+var bomb_done := false
+var gone := false
 
 
-func setup(t: Node3D, k: String, r: String, lat: float) -> void:
+func setup(t: Node3D, k: String, r: String, lat: float, hp_mult := 1.0, speed_mult := 1.0) -> void:
 	terrain = t
 	kind = k
 	route_name = r
 	path = t.routes[r]
 	lateral = lat
 	var spec: Dictionary = D.ENNEMIS[k]
-	hp_max = spec["hp"]
+	hp_max = spec["hp"] * hp_mult
 	hp = hp_max
-	speed = spec["vitesse"] * randf_range(0.9, 1.1)
+	speed = spec["vitesse"] * randf_range(0.9, 1.1) * speed_mult
 	var p := path[0] + Vector2(lat, 0)
 	position = Vector3(p.x, t.walk_height(p.x, p.y), p.y)
-	if kind == "inf":
-		_build_squad()
-	else:
-		_build_tank()
+	match kind:
+		"inf":
+			_build_squad(6)
+		"assaut":
+			_build_squad(4)
+		"genie":
+			_build_squad(4)
+			var planks := _m(Color(0.45, 0.34, 0.2))
+			for k2 in 2:
+				var b := BoxMesh.new()
+				b.size = Vector3(0.5, 0.15, 3.2)
+				var bi := MeshInstance3D.new()
+				bi.mesh = b
+				bi.material_override = planks
+				bi.position = Vector3(-0.8 + k2 * 1.6, 1.75, 1.8 + k2 * 1.8)
+				add_child(bi)
+		"avion":
+			_build_plane()
+			position = Vector3(p.x + lat * 12.0, 75.0, p.y - 20.0)
+		_:
+			_build_tank()
+
+
+## Char B1 bis français de la réserve (contre-attaque).
+func setup_ally(t: Node3D, from: Vector2, to: Vector2) -> void:
+	terrain = t
+	kind = "char"
+	ally = true
+	route_name = ""
+	path = PackedVector2Array([from, to])
+	hp_max = 500.0
+	hp = hp_max
+	speed = 7.0
+	position = Vector3(from.x, t.walk_height(from.x, from.y), from.y)
+	_build_tank(Color(0.36, 0.34, 0.22))
+
+
+func _build_plane() -> void:
+	var body := _m(Color(0.42, 0.45, 0.40), 0.6, 0.2)
+	var under := _m(Color(0.55, 0.62, 0.68), 0.6, 0.2)
+	var dark := _m(Color(0.1, 0.1, 0.1))
+	var f := BoxMesh.new()
+	f.size = Vector3(1.4, 1.4, 11.0)
+	var fi := MeshInstance3D.new()
+	fi.mesh = f
+	fi.material_override = body
+	add_child(fi)
+	for sx in [-1, 1]:
+		var w1 := BoxMesh.new()
+		w1.size = Vector3(3.6, 0.25, 2.4)
+		var wi := MeshInstance3D.new()
+		wi.mesh = w1
+		wi.material_override = under
+		wi.position = Vector3(sx * 2.4, -0.5, -1.0)
+		wi.rotation.z = sx * -0.35
+		add_child(wi)
+		var w2 := MeshInstance3D.new()
+		var wm := BoxMesh.new()
+		wm.size = Vector3(4.2, 0.22, 2.0)
+		w2.mesh = wm
+		w2.material_override = under
+		w2.position = Vector3(sx * 6.0, -0.75, -1.0)
+		w2.rotation.z = sx * 0.12
+		add_child(w2)
+		var g := BoxMesh.new()
+		g.size = Vector3(0.35, 1.4, 0.8)
+		var gi := MeshInstance3D.new()
+		gi.mesh = g
+		gi.material_override = body
+		gi.position = Vector3(sx * 2.0, -1.4, -1.6)
+		add_child(gi)
+	var tail := BoxMesh.new()
+	tail.size = Vector3(4.4, 0.2, 1.4)
+	var ti := MeshInstance3D.new()
+	ti.mesh = tail
+	ti.material_override = under
+	ti.position = Vector3(0, 0.2, 5.0)
+	add_child(ti)
+	var fin := BoxMesh.new()
+	fin.size = Vector3(0.2, 1.8, 1.4)
+	var fni := MeshInstance3D.new()
+	fni.mesh = fin
+	fni.material_override = body
+	fni.position = Vector3(0, 1.1, 5.0)
+	add_child(fni)
+	var prop := BoxMesh.new()
+	prop.size = Vector3(3.0, 0.2, 0.1)
+	var pi := MeshInstance3D.new()
+	pi.mesh = prop
+	pi.material_override = dark
+	pi.position = Vector3(0, 0, -5.6)
+	pi.name = "Helice"
+	add_child(pi)
+	_build_flash(Vector3(0, -1.2, 0))
 
 
 func _m(c: Color, rough := 0.9, metal := 0.0) -> StandardMaterial3D:
@@ -51,9 +150,9 @@ func _m(c: Color, rough := 0.9, metal := 0.0) -> StandardMaterial3D:
 	return m
 
 
-func _build_squad() -> void:
+func _build_squad(n: int) -> void:
 	var offs := [Vector2(0, 0), Vector2(-1.6, 1.8), Vector2(1.6, 1.8), Vector2(0, 3.6), Vector2(-1.8, 5.0), Vector2(1.5, 5.4)]
-	for o in offs:
+	for o in offs.slice(0, n):
 		var s: Node3D = load("res://scripts/figures.gd").make("allemand")
 		s.position = Vector3(o.x, 0, o.y)
 		s.rotation.y = randf_range(-0.15, 0.15)
@@ -62,8 +161,8 @@ func _build_squad() -> void:
 	_build_flash(Vector3(0, 1.3, -0.8))
 
 
-func _build_tank() -> void:
-	var hull := _m(Color(0.30, 0.31, 0.28), 0.7, 0.2)
+func _build_tank(col := Color(0.30, 0.31, 0.28)) -> void:
+	var hull := _m(col, 0.7, 0.2)
 	var track := _m(Color(0.12, 0.12, 0.11), 0.9)
 	var body := Node3D.new()
 	add_child(body)
@@ -123,7 +222,7 @@ func _build_tank() -> void:
 func _build_flash(pos: Vector3) -> void:
 	flash = MeshInstance3D.new()
 	var s := SphereMesh.new()
-	s.radius = 0.35 if kind == "inf" else 0.8
+	s.radius = 0.8 if kind == "char" else 0.35
 	s.height = s.radius * 2.0
 	flash.mesh = s
 	var m := StandardMaterial3D.new()
@@ -144,7 +243,7 @@ func damage(amount: float) -> void:
 	if dead:
 		return
 	hp -= amount
-	if kind == "inf":
+	if is_squad():
 		var alive := int(ceil(max(hp, 0.0) / hp_max * soldiers.size()))
 		for k in soldiers.size():
 			var s: Node3D = soldiers[k]
@@ -155,8 +254,57 @@ func damage(amount: float) -> void:
 		dead = true
 
 
+func is_squad() -> bool:
+	return kind == "inf" or kind == "assaut" or kind == "genie"
+
+
+func is_air() -> bool:
+	return kind == "avion"
+
+
 func world_pos() -> Vector3:
-	return global_position + Vector3(0, 1.5 if kind == "inf" else 2.0, 0)
+	if is_air():
+		return global_position
+	return global_position + Vector3(0, 2.0 if kind == "char" else 1.5, 0)
+
+
+## Vol d'un Stuka : approche, piqué sur l'ouvrage visé, largage, dégagement.
+## Renvoie la position de largage quand la bombe part, sinon null.
+func fly(delta: float):
+	if dead or gone:
+		return null
+	if flash_t > 0.0:
+		flash_t -= delta
+		if flash_t <= 0.0:
+			flash.visible = false
+	if has_node("Helice"):
+		get_node("Helice").rotation.z += delta * 40.0
+	var drop = null
+	var goal: Vector3
+	if air_state == "degage" or air_target == null or not is_instance_valid(air_target):
+		air_state = "degage"
+		goal = Vector3(position.x, 90.0, -400.0)
+	else:
+		var tp: Vector3 = air_target.global_position
+		var hd := Vector2(tp.x - position.x, tp.z - position.z).length()
+		if air_state == "approche" and hd < 110.0:
+			air_state = "pique"
+		if air_state == "pique":
+			goal = tp + Vector3(0, 18.0, 0)
+			if hd < 10.0 or position.y < tp.y + 24.0:
+				drop = position
+				air_state = "degage"
+		else:
+			goal = Vector3(tp.x, 75.0, tp.z)
+	var to := goal - position
+	var spd := speed * (1.25 if air_state == "pique" else 1.0)
+	var mv := to.normalized() * minf(spd * delta, to.length())
+	position += mv
+	if mv.length() > 0.001:
+		look_at(position + mv, Vector3.UP)
+	if air_state == "degage" and position.z < -300.0:
+		gone = true
+	return drop
 
 
 func advance(delta: float, slow_factor: float) -> void:
@@ -169,15 +317,23 @@ func advance(delta: float, slow_factor: float) -> void:
 	if block_timer > 0.0:
 		block_timer -= delta
 		return
-	if seg >= path.size() - 1:
-		arrived = true
-		return
-	var a := path[seg]
-	var b := path[seg + 1]
-	var dir := (b - a).normalized()
-	var perp := Vector2(-dir.y, dir.x)
-	var goal := b + perp * lateral
 	var cur := Vector2(position.x, position.z)
+	var goal: Vector2
+	if assault_target != null and is_instance_valid(assault_target) and not assault_target.detruit:
+		goal = Vector2(assault_target.position.x, assault_target.position.z)
+		if cur.distance_to(goal) < 5.0:
+			_anim(delta, 0.0)
+			return
+	else:
+		assault_target = null
+		if seg >= path.size() - 1:
+			arrived = true
+			return
+		var a := path[seg]
+		var b := path[seg + 1]
+		var dir := (b - a).normalized()
+		var perp := Vector2(-dir.y, dir.x)
+		goal = b + perp * (lateral if not ally else 0.0)
 	var to := goal - cur
 	var spd := speed * slow_factor
 	if terrain.is_forest(cur.x, cur.y):
@@ -185,7 +341,17 @@ func advance(delta: float, slow_factor: float) -> void:
 	if position.y < terrain.WATER_Y - 0.1 and not terrain.on_bridge(cur.x, cur.y):
 		spd *= 0.5 # passage à gué
 	var step := spd * delta
-	if to.length() <= step + 0.5:
+	# rivière profonde : les chars ne passent que sur un pont intact
+	if terrain.river_deep():
+		var nxt := cur + to.normalized() * maxf(step, 3.0)
+		if terrain.height_at(nxt.x, nxt.y) < terrain.WATER_Y - 0.3 and not terrain.on_bridge(nxt.x, nxt.y):
+			if kind == "char":
+				waiting = true
+				_anim(delta, 0.0)
+				return
+			step *= 0.4 # barques et nage
+	waiting = false
+	if to.length() <= step + 0.5 and assault_target == null:
 		seg += 1
 	var mv := to.normalized() * minf(step, to.length())
 	cur += mv
@@ -201,8 +367,12 @@ func advance(delta: float, slow_factor: float) -> void:
 		var local_n := n.rotated(Vector3.UP, -rotation.y)
 		rotation.x = lerp(rotation.x, atan2(local_n.z, local_n.y), 0.1)
 	else:
-		walk_t += delta * spd * 2.2
-		for k in soldiers.size():
-			var s: Node3D = soldiers[k]
-			if s.rotation.x == 0.0:
-				s.animate(walk_t + k * 1.3, 1.0 if block_timer <= 0.0 else 0.0)
+		_anim(delta * spd * 2.2, 1.0)
+
+
+func _anim(dt: float, amount: float) -> void:
+	walk_t += dt
+	for k in soldiers.size():
+		var s: Node3D = soldiers[k]
+		if s.rotation.x == 0.0:
+			s.animate(walk_t + k * 1.3, amount if block_timer <= 0.0 else 0.0)
