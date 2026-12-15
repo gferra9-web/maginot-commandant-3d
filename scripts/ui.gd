@@ -37,6 +37,7 @@ var legend: PanelContainer
 var title_screen: Control
 var cam_buttons := {}
 var overlay_btn: Button
+var view_btn: Button
 var speed_btn: Button
 var bino_vignette: Control
 var build_buttons := {}
@@ -188,6 +189,9 @@ func _ready() -> void:
 	overlay_btn = _btn("Champs de tir", func(): action.emit("overlay", ""), Vector2(160, 56))
 	overlay_btn.toggle_mode = true
 	right_col.add_child(overlay_btn)
+	view_btn = _btn("Tous les\nouvrages", func(): action.emit("view", ""), Vector2(160, 64))
+	view_btn.add_theme_font_size_override("font_size", 17)
+	right_col.add_child(view_btn)
 
 	legend = PanelContainer.new()
 	legend.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
@@ -201,7 +205,7 @@ func _ready() -> void:
 	lg.custom_minimum_size = Vector2(250, 0)
 	lg.add_theme_font_size_override("normal_font_size", 17)
 	lg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lg.text = "[color=#5fd36a]■[/color] vu par 1 casemate\n[color=#ffcc22]■[/color] tirs croisés (2+)\n[color=#ff4433]■[/color] angle mort (caché)\n[color=#5aa0ff]■[/color] observé (artillerie)\nLignes : limites de tir\nTouchez un ouvrage : son champ seul"
+	lg.text = "[color=#5fd36a]■[/color] vu par 1 casemate\n[color=#ffcc22]■[/color] tirs croisés (2+)\n[color=#ff4433]■[/color] angle mort (caché)\n[color=#5aa0ff]■[/color] observé (artillerie)"
 	legend.add_child(lg)
 	legend.visible = false
 	root.add_child(legend)
@@ -493,7 +497,7 @@ func set_portrait(p: bool) -> void:
 	right_col.offset_left = -138 if p else -170
 	right_col.offset_top = -190 if p else -170
 	for b in right_col.get_children():
-		b.custom_minimum_size = Vector2(128, 54) if p else Vector2(160, 56)
+		b.custom_minimum_size = Vector2(128, 58) if p else Vector2(160, 58)
 		b.add_theme_font_size_override("font_size", 17 if p else 20)
 	# légende : en bas à gauche en portrait
 	if p:
@@ -544,6 +548,10 @@ func set_cam(mode: String) -> void:
 	for k in cam_buttons:
 		cam_buttons[k].button_pressed = (k == mode)
 	bino_vignette.visible = mode == "jum"
+
+
+func set_view_mode(seul: bool) -> void:
+	view_btn.text = "Ouvrage\nen cours" if seul else "Tous les\nouvrages"
 
 
 func set_overlay(v: bool) -> void:

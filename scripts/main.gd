@@ -55,6 +55,7 @@ var ghost_dirty := false
 var ghost_timer := 0.0
 var selected = null
 var overlay_on := false
+var view_seul := false
 var overlay_dirty := true
 
 # assaut
@@ -592,7 +593,7 @@ func _select(o) -> void:
 	ui.show_selection(o, phase == Phase.FORTIF)
 	_refresh_sectors()
 	overlay_dirty = true
-	if o != null and not o.is_obstacle():
+	if o != null and not o.is_obstacle() and view_seul:
 		if not overlay_on:
 			_toggle_overlay()
 		ui.show_toast("Champ de tir de %s affiché seul." % o.label_text(), 3.0)
@@ -658,6 +659,14 @@ func _on_action(name: String, arg: String) -> void:
 				_refresh_top()
 			elif selected:
 				ui.show_toast("Impossible pendant l'assaut.")
+		"view":
+			view_seul = not view_seul
+			ui.set_view_mode(view_seul)
+			overlay_dirty = true
+			if not overlay_on:
+				_toggle_overlay()
+			if view_seul and ghost == null and (selected == null or selected.is_obstacle()):
+				ui.show_toast("Placez un ouvrage ou touchez-en un pour voir son champ de tir seul.", 3.5)
 		"deselect":
 			_select(null)
 		"assault":
@@ -842,7 +851,6 @@ func _update_ghost() -> void:
 	ghost_dirty = false
 	ghost_timer = 0.12
 	ghost.update_vis(terrain)
-	ghost.build_sector(terrain, 3.0)
 	_refresh_sectors()
 	overlay_dirty = true
 
@@ -892,7 +900,6 @@ func _validate_placement() -> void:
 		if x.kind == o.kind:
 			num += 1
 	o.number = num
-	o.build_sector(terrain)
 	ouvrages.append(o)
 	ghost.queue_free()
 	ghost = null
@@ -931,11 +938,18 @@ func _compute_overlay() -> void:
 	var obs := PackedByteArray()
 	obs.resize(n)
 	var list: Array = []
-	var focus = selected if ghost == null and selected != null and is_instance_valid(selected) and not selected.is_obstacle() else null
+	var ghost_ok: bool = ghost != null and not ghost.is_obstacle()
+	var focus = null
+	if view_seul and not ghost_ok and selected != null and is_instance_valid(selected) and not selected.is_obstacle():
+		focus = selected
 	for o in ouvrages:
-		if not o.detruit and not o.is_obstacle() and (focus == null or o == focus):
+		if o.detruit or o.is_obstacle():
+			continue
+		if view_seul and ghost_ok:
+			continue
+		if focus == null or o == focus:
 			list.append(o)
-	if ghost != null and not ghost.is_obstacle() and ghost.vis.size() == n:
+	if ghost_ok and ghost.vis.size() == n:
 		list.append(ghost)
 	for o in list:
 		var v: PackedByteArray = o.vis
@@ -1536,6 +1550,9 @@ func _debug_setup(scenario: String) -> void:
 				_assaut_step(1.0 / 30.0)
 			_set_cam("combat")
 			cam.global_position = combat_focus + Vector3(0, 40, 40)
+		"seul":
+			_debug_setup("carte")
+			_on_action("view", "")
 		"secteurs", "focus":
 			_debug_setup("fortif")
 			_set_cam("carte")
@@ -1577,5 +1594,5 @@ func _physics_process(_d: float) -> void:
 	if _shot_frames == 90:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(_shot_path)
-		print("SHOT ", _shot_path, " yaw=", yaw, " arrow=", ui.guide_arrow_ui.angle, " camfwd=", -cam.global_transform.basis.z, " cmd=", cmd.position, " fuites=", fuites, " stats=", stats)
+		print("SHOT ", _shot_path, " ghost=", ghost.position if ghost else null, " yaw=", yaw, " arrow=", ui.guide_arrow_ui.angle, " camfwd=", -cam.global_transform.basis.z, " cmd=", cmd.position, " fuites=", fuites, " stats=", stats)
 		get_tree().quit()
