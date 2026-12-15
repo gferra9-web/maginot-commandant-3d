@@ -270,8 +270,7 @@ func _set_cam(mode: String) -> void:
 	world_env.fog_density = 0.0005 if mode == "carte" else 0.0016
 	ui.set_cam(mode)
 	cmd.set_marker(mode == "carte")
-	for o in ouvrages:
-		o.set_label(mode == "carte" or mode == "combat")
+	_refresh_sectors()
 	ui.show_crosshair(mode == "carte" and ghost != null)
 
 
@@ -590,7 +589,30 @@ func _update_guide(delta: float) -> void:
 
 func _select(o) -> void:
 	selected = o
-	ui.show_selection(o)
+	ui.show_selection(o, phase == Phase.FORTIF)
+	_refresh_sectors()
+	overlay_dirty = true
+	if o != null and not o.is_obstacle():
+		if not overlay_on:
+			_toggle_overlay()
+		ui.show_toast("Champ de tir de %s affiché seul." % o.label_text(), 3.0)
+
+
+## Met à jour l'affichage des secteurs de tir (normal, mis en avant, atténué, caché).
+func _refresh_sectors() -> void:
+	var focus = selected if selected != null and is_instance_valid(selected) and not selected.is_obstacle() else null
+	for o in ouvrages:
+		var mode := 0
+		if not overlay_on:
+			mode = 3
+		elif focus != null:
+			mode = 1 if o == focus else 2
+		elif ghost != null:
+			mode = 2
+		o.set_sector_mode(mode)
+		o.set_label(cam_mode == "carte" or cam_mode == "combat" or overlay_on)
+	if ghost != null:
+		ghost.set_sector_mode(1 if overlay_on else 3)
 
 
 # ================================================================ actions UI
@@ -622,7 +644,7 @@ func _on_action(name: String, arg: String) -> void:
 					selected.set_camo(true)
 					_unlock("camouflage", true)
 					_refresh_top()
-					ui.show_selection(selected)
+					ui.show_selection(selected, phase == Phase.FORTIF)
 				else:
 					ui.show_toast("Pas assez de crédits.")
 		"demolish":
@@ -630,11 +652,19 @@ func _on_action(name: String, arg: String) -> void:
 				credits += int(selected.spec["cout"]) / 2
 				ouvrages.erase(selected)
 				selected.queue_free()
+				selected = null
 				_select(null)
 				overlay_dirty = true
 				_refresh_top()
 			elif selected:
 				ui.show_toast("Impossible pendant l'assaut.")
+		"rot_sel":
+			if selected and phase == Phase.FORTIF and not selected.is_obstacle():
+				selected.rotation.y += int(arg) * PI / 8.0
+				selected.update_vis(terrain)
+				selected.build_sector(terrain)
+				_refresh_sectors()
+				overlay_dirty = true
 		"deselect":
 			_select(null)
 		"assault":
@@ -669,6 +699,7 @@ func _toggle_overlay() -> void:
 	overlay_dirty = true
 	terrain.set_overlay_visible(overlay_on)
 	ui.set_overlay(overlay_on)
+	_refresh_sectors()
 	if overlay_on:
 		_unlock("champs", ouvrages.size() == 0 and ghost == null)
 
@@ -818,6 +849,8 @@ func _update_ghost() -> void:
 	ghost_dirty = false
 	ghost_timer = 0.12
 	ghost.update_vis(terrain)
+	ghost.build_sector(terrain, 3.0)
+	_refresh_sectors()
 	overlay_dirty = true
 
 
@@ -861,10 +894,16 @@ func _validate_placement() -> void:
 	add_child(o)
 	o.global_transform = ghost.global_transform
 	o.update_vis(terrain)
-	o.set_label(cam_mode == "carte")
+	var num := 1
+	for x in ouvrages:
+		if x.kind == o.kind:
+			num += 1
+	o.number = num
+	o.build_sector(terrain)
 	ouvrages.append(o)
 	ghost.queue_free()
 	ghost = null
+	_refresh_sectors()
 	ui.show_placement(false)
 	ui.show_crosshair(false)
 	overlay_dirty = true
@@ -881,6 +920,7 @@ func _cancel_placement() -> void:
 	if ghost:
 		ghost.queue_free()
 		ghost = null
+	_refresh_sectors()
 	ui.show_placement(false)
 	ui.show_crosshair(false)
 	overlay_dirty = true
@@ -898,8 +938,9 @@ func _compute_overlay() -> void:
 	var obs := PackedByteArray()
 	obs.resize(n)
 	var list: Array = []
+	var focus = selected if ghost == null and selected != null and is_instance_valid(selected) and not selected.is_obstacle() else null
 	for o in ouvrages:
-		if not o.detruit and not o.is_obstacle():
+		if not o.detruit and not o.is_obstacle() and (focus == null or o == focus):
 			list.append(o)
 	if ghost != null and not ghost.is_obstacle() and ghost.vis.size() == n:
 		list.append(ghost)
@@ -1502,6 +1543,13 @@ func _debug_setup(scenario: String) -> void:
 				_assaut_step(1.0 / 30.0)
 			_set_cam("combat")
 			cam.global_position = combat_focus + Vector3(0, 40, 40)
+		"secteurs", "focus":
+			_debug_setup("fortif")
+			_set_cam("carte")
+			map_focus = Vector2(0, 30)
+			map_height = 230.0
+			if scenario == "focus":
+				_select(ouvrages[0])
 		"guide":
 			_start_game()
 			ui.popup_center.visible = false

@@ -19,6 +19,7 @@ var sel_panel: PanelContainer
 var sel_title: Label
 var sel_info: Label
 var sel_camo: Button
+var sel_rot: HBoxContainer
 var popup: PanelContainer
 var popup_center: CenterContainer
 var popup_title: Label
@@ -201,7 +202,7 @@ func _ready() -> void:
 	lg.custom_minimum_size = Vector2(250, 0)
 	lg.add_theme_font_size_override("normal_font_size", 17)
 	lg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lg.text = "[color=#5fd36a]■[/color] vu par 1 casemate\n[color=#ffcc22]■[/color] tirs croisés (2+)\n[color=#ff4433]■[/color] angle mort (caché)\n[color=#5aa0ff]■[/color] observé (artillerie)"
+	lg.text = "[color=#5fd36a]■[/color] vu par 1 casemate\n[color=#ffcc22]■[/color] tirs croisés (2+)\n[color=#ff4433]■[/color] angle mort (caché)\n[color=#5aa0ff]■[/color] observé (artillerie)\nLignes : limites de tir\nTouchez un ouvrage : son champ seul"
 	legend.add_child(lg)
 	legend.visible = false
 	root.add_child(legend)
@@ -268,6 +269,11 @@ func _ready() -> void:
 	sel_info.custom_minimum_size = Vector2(260, 0)
 	sel_info.add_theme_font_size_override("font_size", 17)
 	sv.add_child(sel_info)
+	sel_rot = HBoxContainer.new()
+	sel_rot.add_theme_constant_override("separation", 8)
+	sel_rot.add_child(_btn("< Pivoter", func(): action.emit("rot_sel", "-1"), Vector2(126, 52)))
+	sel_rot.add_child(_btn("Pivoter >", func(): action.emit("rot_sel", "1"), Vector2(126, 52)))
+	sv.add_child(sel_rot)
 	sel_camo = _btn("Camoufler (5)", func(): action.emit("camo", ""), Vector2(260, 52))
 	sv.add_child(sel_camo)
 	sv.add_child(_btn("Démolir (remb. 50 %)", func(): action.emit("demolish", ""), Vector2(260, 52)))
@@ -514,8 +520,18 @@ func set_portrait(p: bool) -> void:
 	place_bar.offset_bottom = -20 if p else -102
 	for b in place_buttons:
 		b.custom_minimum_size = Vector2(146, 88) if p else Vector2(130, 80)
-	sel_panel.offset_top = -160 if p else -120
-	sel_panel.offset_bottom = 160 if p else 120
+	if p:
+		sel_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		sel_panel.offset_left = 10
+		sel_panel.offset_right = -10
+		sel_panel.offset_top = -380
+		sel_panel.offset_bottom = -10
+	else:
+		sel_panel.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+		sel_panel.offset_left = 10
+		sel_panel.offset_right = 300
+		sel_panel.offset_top = -120
+		sel_panel.offset_bottom = 120
 
 
 func set_top(text: String, credits: int, leaks: int, show_res: bool) -> void:
@@ -538,7 +554,7 @@ func set_cam(mode: String) -> void:
 
 func set_overlay(v: bool) -> void:
 	overlay_btn.button_pressed = v
-	legend.visible = v
+	legend.visible = v and not sel_panel.visible
 
 
 func clear_bottom() -> void:
@@ -594,12 +610,19 @@ func show_crosshair(v: bool) -> void:
 	crosshair.visible = v
 
 
-func show_selection(o) -> void:
+func show_selection(o, can_rotate := false) -> void:
 	if o == null:
+		if sel_panel.visible and portrait and top_bar.visible:
+			bottom_scroll.visible = not place_bar.visible
 		sel_panel.visible = false
+		legend.visible = overlay_btn.button_pressed
 		return
 	sel_panel.visible = true
-	sel_title.text = o.spec["nom"]
+	legend.visible = false
+	if portrait:
+		bottom_scroll.visible = false
+	sel_title.text = o.label_text() if not o.is_obstacle() else o.spec["nom"]
+	sel_rot.visible = can_rotate and not o.is_obstacle() and not o.detruit
 	var t := ""
 	if o.is_obstacle():
 		t = o.spec["desc"]

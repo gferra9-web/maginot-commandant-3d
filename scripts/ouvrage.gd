@@ -273,10 +273,14 @@ func _build_model() -> void:
 var label: Label3D
 
 
+func label_text() -> String:
+	return spec["court"] + (" %d" % number if number > 0 else "")
+
+
 func set_label(v: bool) -> void:
 	if label == null:
 		label = Label3D.new()
-		label.text = spec["court"]
+		label.text = label_text()
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.no_depth_test = true
 		label.fixed_size = true
@@ -286,7 +290,7 @@ func set_label(v: bool) -> void:
 		label.position.y = 7.0
 		add_child(label)
 	label.visible = v
-	label.modulate = Color(0.6, 0.6, 0.6) if detruit else Color(1, 1, 1)
+	label.modulate = Color(0.6, 0.6, 0.6) if detruit else sector_color().lerp(Color.WHITE, 0.45)
 
 
 func _update_bar() -> void:
@@ -300,6 +304,8 @@ func _update_bar() -> void:
 
 
 func _ruin() -> void:
+	if sector:
+		sector.visible = false
 	if hp_bar:
 		hp_bar.visible = false
 	var black := _m(Color(0.15, 0.14, 0.13))
@@ -321,3 +327,105 @@ func aim_at(p: Vector3, delta: float) -> void:
 	var local := to_local(p)
 	var target_yaw := atan2(-local.x, -local.z)
 	turret.rotation.y = lerp_angle(turret.rotation.y, target_yaw, clamp(delta * 3.0, 0.0, 1.0))
+
+
+# ---------------------------------------------------------------- secteur de tir tracé au sol
+
+const SECTOR_COLORS := {
+	"mg": Color(0.25, 0.95, 0.40),
+	"ac": Color(1.0, 0.55, 0.12),
+	"art": Color(0.45, 0.62, 1.0),
+	"obs": Color(0.30, 0.92, 0.95),
+}
+
+var sector: MeshInstance3D
+var sector_mat: StandardMaterial3D
+var number := 0
+
+
+func sector_color() -> Color:
+	return SECTOR_COLORS.get(kind, Color.WHITE)
+
+
+func build_sector(terrain: Node3D, width := 2.4) -> void:
+	if is_obstacle():
+		return
+	if sector == null:
+		sector = MeshInstance3D.new()
+		sector.top_level = true
+		sector.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sector_mat = StandardMaterial3D.new()
+		sector_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sector_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sector_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		sector.material_override = sector_mat
+		add_child(sector)
+	sector.global_transform = Transform3D.IDENTITY
+	set_sector_mode(0)
+	var o := Vector2(global_position.x, global_position.z)
+	var yaw := rotation.y
+	var arc: float = spec.get("arc", 360.0)
+	var rmax: float = spec.get("portee", 0.0)
+	var rmin: float = max(spec.get("min", 0.0), 4.0)
+	var lines: Array = []
+	var dirv := func(a: float) -> Vector2: return Vector2(-sin(a), -cos(a))
+	if arc < 359.0:
+		var half := deg_to_rad(arc * 0.5)
+		for a in [yaw - half, yaw + half]:
+			lines.append([o + dirv.call(a) * rmin, o + dirv.call(a) * rmax])
+		var n := int(rmax * half * 2.0 / 4.0) + 2
+		var arcpts: Array = []
+		for k in n + 1:
+			arcpts.append(o + dirv.call(yaw - half + 2.0 * half * k / n) * rmax)
+		lines.append(arcpts)
+		# flèche de direction
+		var f: Vector2 = dirv.call(yaw)
+		var tip := o + f * 34.0
+		lines.append([o + f * 8.0, tip])
+		lines.append([tip, tip - dirv.call(yaw - 0.5) * 8.0])
+		lines.append([tip, tip - dirv.call(yaw + 0.5) * 8.0])
+	else:
+		var n := int(TAU * rmax / 5.0)
+		for k in n:
+			if k % 2 == 0:
+				lines.append([o + dirv.call(TAU * k / n) * rmax, o + dirv.call(TAU * (k + 1) / n) * rmax])
+	var verts := PackedVector3Array()
+	for line in lines:
+		# subdiviser pour épouser le relief
+		var pts: Array = []
+		for k in range(line.size() - 1):
+			var a: Vector2 = line[k]
+			var b: Vector2 = line[k + 1]
+			var steps := int(a.distance_to(b) / 4.0) + 1
+			for s in steps:
+				pts.append(a.lerp(b, float(s) / steps))
+		pts.append(line[line.size() - 1])
+		for k in range(pts.size() - 1):
+			var a: Vector2 = pts[k]
+			var b: Vector2 = pts[k + 1]
+			var d := (b - a).normalized()
+			var p := Vector2(-d.y, d.x) * width * 0.5
+			var ha: float = max(terrain.height_at(a.x, a.y), terrain.WATER_Y) + 0.7
+			var hb: float = max(terrain.height_at(b.x, b.y), terrain.WATER_Y) + 0.7
+			var a1 := Vector3(a.x + p.x, ha, a.y + p.y)
+			var a2 := Vector3(a.x - p.x, ha, a.y - p.y)
+			var b1 := Vector3(b.x + p.x, hb, b.y + p.y)
+			var b2 := Vector3(b.x - p.x, hb, b.y - p.y)
+			verts.append_array([a1, b1, a2, b1, b2, a2])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	var m := ArrayMesh.new()
+	if verts.size() > 0:
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	sector.mesh = m
+
+
+## 0 = normal, 1 = mis en avant, 2 = atténué, 3 = caché
+func set_sector_mode(mode: int) -> void:
+	if sector == null:
+		return
+	sector.visible = mode != 3 and not detruit
+	var c := sector_color()
+	c.a = [0.75, 1.0, 0.18, 0.0][mode]
+	sector_mat.albedo_color = c
