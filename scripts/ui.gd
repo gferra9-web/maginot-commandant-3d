@@ -19,7 +19,6 @@ var sel_panel: PanelContainer
 var sel_title: Label
 var sel_info: Label
 var sel_camo: Button
-var sel_rot: HBoxContainer
 var popup: PanelContainer
 var popup_center: CenterContainer
 var popup_title: Label
@@ -269,11 +268,6 @@ func _ready() -> void:
 	sel_info.custom_minimum_size = Vector2(260, 0)
 	sel_info.add_theme_font_size_override("font_size", 17)
 	sv.add_child(sel_info)
-	sel_rot = HBoxContainer.new()
-	sel_rot.add_theme_constant_override("separation", 8)
-	sel_rot.add_child(_btn("< Pivoter", func(): action.emit("rot_sel", "-1"), Vector2(126, 52)))
-	sel_rot.add_child(_btn("Pivoter >", func(): action.emit("rot_sel", "1"), Vector2(126, 52)))
-	sv.add_child(sel_rot)
 	sel_camo = _btn("Camoufler (5)", func(): action.emit("camo", ""), Vector2(260, 52))
 	sv.add_child(sel_camo)
 	sv.add_child(_btn("Démolir (remb. 50 %)", func(): action.emit("demolish", ""), Vector2(260, 52)))
@@ -622,7 +616,6 @@ func show_selection(o, can_rotate := false) -> void:
 	if portrait:
 		bottom_scroll.visible = false
 	sel_title.text = o.label_text() if not o.is_obstacle() else o.spec["nom"]
-	sel_rot.visible = can_rotate and not o.is_obstacle() and not o.detruit
 	var t := ""
 	if o.is_obstacle():
 		t = o.spec["desc"]

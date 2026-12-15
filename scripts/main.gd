@@ -658,13 +658,6 @@ func _on_action(name: String, arg: String) -> void:
 				_refresh_top()
 			elif selected:
 				ui.show_toast("Impossible pendant l'assaut.")
-		"rot_sel":
-			if selected and phase == Phase.FORTIF and not selected.is_obstacle():
-				selected.rotation.y += int(arg) * PI / 8.0
-				selected.update_vis(terrain)
-				selected.build_sector(terrain)
-				_refresh_sectors()
-				overlay_dirty = true
 		"deselect":
 			_select(null)
 		"assault":
@@ -786,7 +779,7 @@ func _start_fortify() -> void:
 		_toggle_overlay()
 	if vague == 0:
 		ui.show_popup("Fortifier le secteur",
-			"Vous disposez de [b]%d crédits[/b]. Choisissez un ouvrage en bas de l'écran : il apparaît devant vous.\n\n- [b]Faites-le glisser[/b] du doigt (ou touchez le sol) pour le déplacer.\n- [b]Pivotez[/b]-le vers l'ennemi.\n- Observez les couleurs au sol, puis [b]Valider[/b].\n\nL'ennemi vient du nord par trois itinéraires : la route du col, le chemin forestier à l'ouest, le thalweg à l'est." % credits,
+			"Vous disposez de [b]%d crédits[/b]. Choisissez un ouvrage en bas de l'écran : il apparaît devant vous.\n\n- [b]Faites-le glisser[/b] du doigt (ou touchez le sol) pour le déplacer.\n- [b]Pivotez[/b]-le vers l'ennemi.\n- Observez les couleurs au sol, puis [b]Valider[/b]. Attention : une fois coulé, le béton ne pivote plus, son champ de tir est définitif.\n\nL'ennemi vient du nord par trois itinéraires : la route du col, le chemin forestier à l'ouest, le thalweg à l'est." % credits,
 			"Au travail")
 
 
