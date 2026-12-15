@@ -1201,18 +1201,18 @@ func _debug_setup(scenario: String) -> void:
 	match scenario:
 		"reco":
 			_start_game()
-			ui.popup.visible = false
+			ui.popup_center.visible = false
 		"jum":
 			_start_game()
-			ui.popup.visible = false
+			ui.popup_center.visible = false
 			cmd.position = Vector3(-10, 0, 40)
 			cmd.snap()
 			_set_cam("jum")
 		"fortif", "carte", "assaut":
 			_start_game()
-			ui.popup.visible = false
+			ui.popup_center.visible = false
 			_start_fortify()
-			ui.popup.visible = false
+			ui.popup_center.visible = false
 			credits = 400
 			for spec in [["mg", Vector2(-20, 22), 0.3], ["ac", Vector2(18, 20), -0.2], ["mg", Vector2(80, 28), -0.9], ["obs", Vector2(-150, 95), 0.0], ["art", Vector2(-40, 70), 0.0], ["rails", Vector2(9, -40), 0.0]]:
 				_start_placement(spec[0])
@@ -1220,14 +1220,14 @@ func _debug_setup(scenario: String) -> void:
 				_place_ghost_at(spec[1])
 				_update_ghost()
 				_validate_placement()
-				ui.popup.visible = false
+				ui.popup_center.visible = false
 			if scenario == "carte":
 				_set_cam("carte")
 				_start_placement("mg")
 				_place_ghost_at(Vector2(125, 40))
 				ghost.rotation.y = 1.2
 				_update_ghost()
-				ui.popup.visible = false
+				ui.popup_center.visible = false
 			if scenario == "assaut":
 				vague = 2
 				_start_assault()
@@ -1237,6 +1237,12 @@ func _debug_setup(scenario: String) -> void:
 				yaw = 0.2
 				pitch = -0.5
 				dist = 30.0
+		"bilan":
+			_debug_setup("assaut")
+			var k := 0
+			while phase == Phase.ASSAUT and k < 20000:
+				_assaut_step(1.0 / 20.0)
+				k += 1
 		"assaut2":
 			_debug_setup("assaut")
 			for k in 900:

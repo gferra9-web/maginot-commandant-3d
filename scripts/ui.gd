@@ -20,6 +20,7 @@ var sel_title: Label
 var sel_info: Label
 var sel_camo: Button
 var popup: PanelContainer
+var popup_center: CenterContainer
 var popup_title: Label
 var popup_text: RichTextLabel
 var popup_btn: Button
@@ -207,11 +208,14 @@ func _ready() -> void:
 	sv.add_child(_btn("Fermer", func(): action.emit("deselect", ""), Vector2(260, 52)))
 
 	# --- popup fiche / bilan
+	popup_center = CenterContainer.new()
+	popup_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	popup_center.mouse_filter = Control.MOUSE_FILTER_STOP
+	popup_center.visible = false
+	root.add_child(popup_center)
 	popup = PanelContainer.new()
-	popup.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	popup.add_theme_stylebox_override("panel", _sb(Color(0.93, 0.89, 0.78, 0.97), 18, Color(0.35, 0.28, 0.18)))
-	popup.visible = false
-	root.add_child(popup)
+	popup_center.add_child(popup)
 	var pv := VBoxContainer.new()
 	pv.add_theme_constant_override("separation", 10)
 	popup.add_child(pv)
@@ -222,7 +226,6 @@ func _ready() -> void:
 	pv.add_child(popup_title)
 	popup_text = RichTextLabel.new()
 	popup_text.bbcode_enabled = true
-	popup_text.fit_content = true
 	popup_text.scroll_active = true
 	popup_text.custom_minimum_size = Vector2(560, 60)
 	popup_text.add_theme_color_override("default_color", Color(0.15, 0.12, 0.08))
@@ -466,25 +469,29 @@ func show_popup(title: String, bbcode: String, btn := "Compris", act := "") -> v
 	popup_text.text = bbcode
 	popup_btn.text = btn
 	popup_action = act
-	popup.visible = true
+	popup_center.visible = true
 	_fit_popup()
 
 
 func _fit_popup() -> void:
 	var vs := get_viewport().get_visible_rect().size
-	var w: float = min(640.0, vs.x - 40.0)
-	popup_text.custom_minimum_size = Vector2(w - 40.0, 0)
+	var w: float = min(660.0, vs.x - 30.0)
 	popup_title.custom_minimum_size = Vector2(w - 40.0, 0)
-	popup.reset_size()
-	popup.position = (vs - popup.size) * 0.5
+	popup_text.fit_content = false
+	popup_text.custom_minimum_size = Vector2(w - 40.0, 40)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var h: float = popup_text.get_content_height()
+	var title_h: float = popup_title.size.y
+	popup_text.custom_minimum_size = Vector2(w - 40.0, min(h + 6.0, vs.y - title_h - 150.0))
 
 
 func popup_visible() -> bool:
-	return popup.visible or carnet_panel.visible
+	return popup_center.visible or carnet_panel.visible
 
 
 func _popup_close() -> void:
-	popup.visible = false
+	popup_center.visible = false
 	var a := popup_action
 	popup_action = ""
 	if a != "":
