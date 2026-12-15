@@ -1355,6 +1355,33 @@ func _debug_setup(scenario: String) -> void:
 				yaw = 0.2
 				pitch = -0.5
 				dist = 30.0
+		"portrait", "portrait2":
+			_start_game()
+			ui.popup_center.visible = false
+			ui.set_guide("")
+			cmd.position = Vector3(-60, 0, 110)
+			cmd.snap()
+			cmd.rotation.y = PI + 0.5
+			yaw = 0.75
+			pitch = -0.1
+			dist = 3.0
+			phase = Phase.FIN
+			var e = EnemyScript.new()
+			add_child(e)
+			e.setup(terrain, "inf", "route", 0.0)
+			e.position = cmd.position + Vector3(-0.48, 0, -0.88) * 7.0 + Vector3(-1.5, 0, 0.8)
+			e.position.y = terrain.walk_height(e.position.x, e.position.z)
+			e.rotation.y = PI + 0.5
+			for k in 6:
+				e.soldiers[k].animate(k * 1.3, 1.0)
+			cmd.body.animate(1.2, 1.0)
+			if scenario == "portrait2":
+				cmd.position = e.position + Vector3(-1, 0, 3)
+				cmd.snap()
+				yaw = 0.2
+				pitch = -0.08
+				dist = 6.5
+				cmd.visible = false
 		"bilan":
 			_debug_setup("assaut")
 			var k := 0

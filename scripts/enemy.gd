@@ -52,53 +52,12 @@ func _m(c: Color, rough := 0.9, metal := 0.0) -> StandardMaterial3D:
 
 
 func _build_squad() -> void:
-	var cloth := _m(Color(0.22, 0.25, 0.20))
-	var helmet := _m(Color(0.16, 0.18, 0.15), 0.6)
-	var skin := _m(Color(0.80, 0.62, 0.50))
 	var offs := [Vector2(0, 0), Vector2(-1.6, 1.8), Vector2(1.6, 1.8), Vector2(0, 3.6), Vector2(-1.8, 5.0), Vector2(1.5, 5.4)]
 	for o in offs:
-		var s := Node3D.new()
+		var s: Node3D = load("res://scripts/figures.gd").make("allemand")
 		s.position = Vector3(o.x, 0, o.y)
+		s.rotation.y = randf_range(-0.15, 0.15)
 		add_child(s)
-		var body := CapsuleMesh.new()
-		body.radius = 0.28
-		body.height = 1.5
-		body.radial_segments = 6
-		body.rings = 2
-		var b := MeshInstance3D.new()
-		b.mesh = body
-		b.material_override = cloth
-		b.position.y = 0.85
-		s.add_child(b)
-		var head := SphereMesh.new()
-		head.radius = 0.16
-		head.height = 0.32
-		head.radial_segments = 6
-		head.rings = 3
-		var hm := MeshInstance3D.new()
-		hm.mesh = head
-		hm.material_override = skin
-		hm.position.y = 1.7
-		s.add_child(hm)
-		var hel := SphereMesh.new()
-		hel.radius = 0.22
-		hel.height = 0.22
-		hel.is_hemisphere = true
-		hel.radial_segments = 8
-		hel.rings = 2
-		var he := MeshInstance3D.new()
-		he.mesh = hel
-		he.material_override = helmet
-		he.position.y = 1.76
-		s.add_child(he)
-		var rifle := BoxMesh.new()
-		rifle.size = Vector3(0.05, 0.05, 1.1)
-		var r := MeshInstance3D.new()
-		r.mesh = rifle
-		r.material_override = _m(Color(0.2, 0.15, 0.1))
-		r.position = Vector3(0.25, 1.15, -0.3)
-		r.rotation.x = 0.4
-		s.add_child(r)
 		soldiers.append(s)
 	_build_flash(Vector3(0, 1.3, -0.8))
 
@@ -246,4 +205,4 @@ func advance(delta: float, slow_factor: float) -> void:
 		for k in soldiers.size():
 			var s: Node3D = soldiers[k]
 			if s.rotation.x == 0.0:
-				s.position.y = abs(sin(walk_t + k)) * 0.12
+				s.animate(walk_t + k * 1.3, 1.0 if block_timer <= 0.0 else 0.0)
