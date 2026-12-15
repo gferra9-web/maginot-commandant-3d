@@ -41,6 +41,9 @@ var speed_btn: Button
 var bino_vignette: Control
 var build_buttons := {}
 var top_bar: PanelContainer
+var guide_box: HBoxContainer
+var guide_label: Label
+var joy_hint: Control
 
 
 func _ready() -> void:
@@ -62,6 +65,16 @@ func _ready() -> void:
 	bino_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bino_vignette.visible = false
 	root.add_child(bino_vignette)
+
+	joy_hint = _JoyHint.new()
+	joy_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	joy_hint.offset_left = 30
+	joy_hint.offset_right = 230
+	joy_hint.offset_top = -310
+	joy_hint.offset_bottom = -110
+	joy_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	joy_hint.visible = false
+	root.add_child(joy_hint)
 
 	joy = _Joystick.new()
 	joy.ui = self
@@ -97,7 +110,30 @@ func _ready() -> void:
 	leaks_label = Label.new()
 	leaks_label.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
 	th.add_child(leaks_label)
+	if OS.has_feature("web"):
+		th.add_child(_btn("Plein écran", func(): action.emit("fullscreen", ""), Vector2(140, 48)))
 	th.add_child(_btn("Carnet", func(): action.emit("carnet", ""), Vector2(110, 48)))
+
+	guide_box = HBoxContainer.new()
+	guide_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	guide_box.offset_top = 58
+	guide_box.offset_left = -300
+	guide_box.offset_right = 300
+	guide_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	guide_box.add_theme_constant_override("separation", 10)
+	guide_box.visible = false
+	root.add_child(guide_box)
+	var gp := PanelContainer.new()
+	gp.add_theme_stylebox_override("panel", _sb(Color(0.08, 0.09, 0.07, 0.75), 12))
+	gp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	guide_box.add_child(gp)
+	guide_label = Label.new()
+	guide_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.4))
+	guide_label.add_theme_font_size_override("font_size", 18)
+	gp.add_child(guide_label)
+	var go := _btn("Y aller", func(): action.emit("goto", ""), Vector2(120, 52))
+	go.add_theme_stylebox_override("normal", _sb(Color(0.45, 0.38, 0.12, 0.92), 12))
+	guide_box.add_child(go)
 
 	toast = Label.new()
 	toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
@@ -311,7 +347,7 @@ func _build_title(root: Control) -> void:
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	box.add_child(b)
 	var h := Label.new()
-	h.text = "Téléphone : pouce gauche pour marcher, glisser à droite pour regarder, pincer pour zoomer.\nOrdinateur : ZQSD / flèches, souris pour regarder, molette pour zoomer."
+	h.text = "Téléphone : touchez le sol pour y aller, ou pouce gauche pour marcher ; glisser à droite pour regarder, pincer pour zoomer.\nOrdinateur : ZQSD / flèches, souris pour regarder, molette pour zoomer."
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	h.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	h.custom_minimum_size = Vector2(520, 0)
@@ -364,6 +400,16 @@ func _process(delta: float) -> void:
 
 
 # ---------------------------------------------------------------- API
+
+func set_guide(text: String) -> void:
+	guide_box.visible = text != "" and not place_bar.visible
+	guide_label.text = text
+
+
+func show_joy_hint(v: bool) -> void:
+	var touch := DisplayServer.is_touchscreen_available()
+	joy_hint.visible = v and touch and not popup_visible() and not sel_panel.visible
+
 
 func set_hud(v: bool) -> void:
 	top_bar.visible = v
@@ -537,6 +583,16 @@ class _Joystick extends Control:
 		draw_circle(ui.joy_origin, 72.0, Color(1, 1, 1, 0.12))
 		draw_arc(ui.joy_origin, 72.0, 0.0, TAU, 40, Color(1, 1, 1, 0.5), 3.0)
 		draw_circle(ui.joy_origin + ui.joy_knob, 32.0, Color(1, 1, 1, 0.45))
+
+
+class _JoyHint extends Control:
+	func _draw() -> void:
+		var c := size * 0.5
+		draw_circle(c, 72.0, Color(1, 1, 1, 0.06))
+		draw_arc(c, 72.0, 0.0, TAU, 40, Color(1, 1, 1, 0.28), 2.5)
+		draw_circle(c, 30.0, Color(1, 1, 1, 0.16))
+		var f := ThemeDB.fallback_font
+		draw_string(f, Vector2(c.x - 60, c.y + 100), "Marcher", HORIZONTAL_ALIGNMENT_CENTER, 120, 18, Color(1, 1, 1, 0.55))
 
 
 class _Vignette extends Control:

@@ -176,6 +176,9 @@ func _process(delta: float) -> void:
 		_assaut_step(d)
 	_update_fx(delta)
 	_animate_flags(delta)
+	if phase != Phase.TITRE:
+		_update_guide(delta)
+	ui.show_joy_hint(cam_mode == "cmd" and phase != Phase.TITRE and joy_id == -1 and ghost == null)
 
 
 func _keyboard(delta: float) -> void:
@@ -190,6 +193,18 @@ func _keyboard(delta: float) -> void:
 		v.x += 1
 	if joy_id != -1:
 		v = joy_vec
+	if v.length() >= 0.05 and walk_target != null:
+		_clear_walk()
+	if v.length() < 0.05 and walk_target != null and not ui.popup_visible() and phase != Phase.TITRE:
+		var to: Vector2 = walk_target - Vector2(cmd.position.x, cmd.position.z)
+		if to.length() < 1.5:
+			_clear_walk()
+		else:
+			var dir := to.normalized()
+			cmd.move(dir, delta)
+			if cam_mode == "cmd":
+				yaw = lerp_angle(yaw, atan2(-dir.x, -dir.y), clamp(delta * 1.2, 0.0, 1.0))
+			return
 	if v.length() < 0.05 or ui.popup_visible():
 		if cmd:
 			cmd.move(Vector2.ZERO, delta)
@@ -438,8 +453,8 @@ func _on_tap(pos: Vector2) -> void:
 	if ghost != null:
 		_place_ghost_at(Vector2(p.x, p.z))
 		return
+	var best = null
 	if phase == Phase.FORTIF or phase == Phase.ASSAUT or phase == Phase.BILAN:
-		var best = null
 		var bd := 10.0
 		for o in ouvrages:
 			var d: float = Vector2(o.position.x - p.x, o.position.z - p.z).length()
@@ -447,6 +462,93 @@ func _on_tap(pos: Vector2) -> void:
 				bd = d
 				best = o
 		_select(best)
+	if best == null and cam_mode != "jum" and phase != Phase.TITRE and phase != Phase.FIN:
+		_walk_to(Vector2(p.x, p.z))
+
+
+# ---------------------------------------------------------------- marche guidée
+
+var walk_target = null
+var walk_marker: MeshInstance3D
+var guide_arrow: MeshInstance3D
+var guide_t := 0.0
+var guide_target = null
+
+
+func _walk_to(p: Vector2) -> void:
+	p.x = clamp(p.x, -terrain.HALF + 14.0, terrain.HALF - 14.0)
+	p.y = clamp(p.y, -terrain.HALF + 14.0, terrain.HALF - 14.0)
+	walk_target = p
+	if walk_marker == null:
+		walk_marker = MeshInstance3D.new()
+		var t := TorusMesh.new()
+		t.inner_radius = 1.0
+		t.outer_radius = 1.4
+		walk_marker.mesh = t
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(0.35, 0.7, 1.0)
+		walk_marker.material_override = m
+		walk_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(walk_marker)
+	walk_marker.visible = true
+	walk_marker.position = Vector3(p.x, terrain.walk_height(p.x, p.y) + 0.3, p.y)
+
+
+func _clear_walk() -> void:
+	walk_target = null
+	if walk_marker:
+		walk_marker.visible = false
+
+
+func _next_poi():
+	var best = null
+	var bd := 1e9
+	var me := Vector2(cmd.position.x, cmd.position.z)
+	for poi in D.POIS:
+		if visited.has(poi[0]):
+			continue
+		var d: float = me.distance_to(poi[1])
+		if d < bd:
+			bd = d
+			best = poi
+	return best
+
+
+func _update_guide(delta: float) -> void:
+	if guide_arrow == null:
+		guide_arrow = MeshInstance3D.new()
+		var c := CylinderMesh.new()
+		c.top_radius = 0.0
+		c.bottom_radius = 0.45
+		c.height = 1.3
+		c.radial_segments = 8
+		guide_arrow.mesh = c
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(1.0, 0.82, 0.2)
+		guide_arrow.material_override = m
+		guide_arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(guide_arrow)
+	guide_t -= delta
+	var show := phase == Phase.RECO and cam_mode != "jum"
+	var poi = _next_poi() if show else null
+	guide_arrow.visible = poi != null
+	if poi == null:
+		guide_target = null
+		if guide_t <= 0.0:
+			ui.set_guide("")
+			guide_t = 0.3
+		return
+	guide_target = poi[1]
+	var me := Vector2(cmd.position.x, cmd.position.z)
+	var dir: Vector2 = (poi[1] - me).normalized()
+	guide_arrow.position = cmd.position + Vector3(dir.x * 1.8, 2.9 + 0.1 * sin(Time.get_ticks_msec() * 0.005), dir.y * 1.8)
+	guide_arrow.basis = Basis.looking_at(Vector3(dir.x, 0, dir.y)) * Basis(Vector3.RIGHT, -PI * 0.5)
+	if guide_t <= 0.0:
+		guide_t = 0.3
+		var f: Dictionary = D.FICHES[poi[0]]
+		ui.set_guide("Prochain point : %s - %d m" % [f["titre"], me.distance_to(poi[1])])
 
 
 func _select(o) -> void:
@@ -504,6 +606,19 @@ func _on_action(name: String, arg: String) -> void:
 			speed_mult = 2.0 if speed_mult < 1.5 else 1.0
 		"next":
 			_after_debrief()
+		"goto":
+			var poi = _next_poi()
+			if poi != null:
+				var me := Vector2(cmd.position.x, cmd.position.z)
+				var p: Vector2 = poi[1]
+				_walk_to(p + (me - p).normalized() * 5.0)
+				if cam_mode == "jum":
+					_set_cam("cmd")
+		"fullscreen":
+			if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+			else:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 		"restart":
 			get_tree().reload_current_scene()
 
@@ -562,7 +677,7 @@ func _start_game() -> void:
 	ui.bottom_recon(0, D.POIS.size())
 	var f: Dictionary = D.FICHES["commandant"]
 	carnet.append("commandant")
-	ui.show_popup(f["titre"], f["texte"] + "\n\n[b]Fanions tricolores[/b] = points à reconnaître. Le nord (d'où vient l'ennemi) est droit devant vous.", "En avant")
+	ui.show_popup(f["titre"], f["texte"] + "\n\n[b]Fanions tricolores[/b] = points à reconnaître. La flèche dorée et le bouton [b]Y aller[/b] vous guident vers le plus proche. Touchez le sol pour y marcher. Le nord (d'où vient l'ennemi) est droit devant vous.", "En avant")
 
 
 func _check_pois() -> void:
@@ -1202,6 +1317,9 @@ func _debug_setup(scenario: String) -> void:
 		"reco":
 			_start_game()
 			ui.popup_center.visible = false
+			_on_action("goto", "")
+			for k in 60:
+				_keyboard(0.1)
 		"jum":
 			_start_game()
 			ui.popup_center.visible = false
@@ -1273,5 +1391,5 @@ func _physics_process(_d: float) -> void:
 	if _shot_frames == 90:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(_shot_path)
-		print("SHOT ", _shot_path, " fuites=", fuites, " stats=", stats)
+		print("SHOT ", _shot_path, " cmd=", cmd.position, " fuites=", fuites, " stats=", stats)
 		get_tree().quit()
