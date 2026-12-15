@@ -50,9 +50,6 @@ void fragment() {
 	if (overlay_on > 0.5) {
 		vec4 o = texture(overlay_tex, uv);
 		col = mix(col * 0.85, o.rgb, o.a);
-		vec2 gl = abs(fract(wpos.xz / 25.0) - 0.5);
-		float line = smoothstep(0.47, 0.49, max(gl.x, gl.y));
-		col = mix(col, vec3(1.0), line * 0.18);
 	}
 	ALBEDO = pow(col, vec3(2.2));
 	ROUGHNESS = 0.95;
