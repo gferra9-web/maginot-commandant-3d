@@ -152,10 +152,15 @@ func _setup_env() -> void:
 
 func _on_resize() -> void:
 	var s := DisplayServer.window_get_size()
-	if s.x < s.y:
+	var portrait := s.x < s.y
+	if portrait:
 		get_tree().root.content_scale_size = Vector2i(640, 1100)
 	else:
 		get_tree().root.content_scale_size = Vector2i(1280, 720)
+	if ui:
+		ui.set_portrait(portrait)
+	if cam:
+		cam.keep_aspect = Camera3D.KEEP_WIDTH if portrait else Camera3D.KEEP_HEIGHT
 
 
 # ================================================================ boucle
@@ -273,7 +278,7 @@ func _set_cam(mode: String) -> void:
 func _update_camera(delta: float) -> void:
 	var target: Vector3
 	var look: Vector3
-	var fov := 62.0
+	var fov := 74.0 if cam.keep_aspect == Camera3D.KEEP_WIDTH else 62.0
 	var smooth := 1.0 - exp(-delta * 9.0)
 	match cam_mode:
 		"titre":

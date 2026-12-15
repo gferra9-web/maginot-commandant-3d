@@ -12,7 +12,7 @@ var top_label: Label
 var credits_label: Label
 var leaks_label: Label
 var right_col: VBoxContainer
-var bottom: HBoxContainer
+var bottom: HFlowContainer
 var bottom_scroll: ScrollContainer
 var place_bar: HBoxContainer
 var sel_panel: PanelContainer
@@ -41,6 +41,12 @@ var speed_btn: Button
 var bino_vignette: Control
 var build_buttons := {}
 var top_bar: PanelContainer
+var top_row1: HBoxContainer
+var top_row2: HBoxContainer
+var portrait := false
+var fs_btn: Button
+var carnet_btn: Button
+var place_buttons: Array = []
 var guide_box: HBoxContainer
 var guide_label: Label
 var guide_arrow_ui: Control
@@ -98,9 +104,15 @@ func _ready() -> void:
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	top.add_theme_stylebox_override("panel", _sb(Color(0.08, 0.09, 0.07, 0.72), 0))
 	root.add_child(top)
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 2)
+	top.add_child(tv)
 	var th := HBoxContainer.new()
 	th.add_theme_constant_override("separation", 14)
-	top.add_child(th)
+	tv.add_child(th)
+	top_row1 = th
+	top_row2 = HBoxContainer.new()
+	tv.add_child(top_row2)
 	top_label = Label.new()
 	top_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_label.clip_text = true
@@ -112,8 +124,10 @@ func _ready() -> void:
 	leaks_label.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
 	th.add_child(leaks_label)
 	if OS.has_feature("web"):
-		th.add_child(_btn("Plein écran", func(): action.emit("fullscreen", ""), Vector2(140, 48)))
-	th.add_child(_btn("Carnet", func(): action.emit("carnet", ""), Vector2(110, 48)))
+		fs_btn = _btn("Plein écran", func(): action.emit("fullscreen", ""), Vector2(140, 48))
+		th.add_child(fs_btn)
+	carnet_btn = _btn("Carnet", func(): action.emit("carnet", ""), Vector2(110, 48))
+	th.add_child(carnet_btn)
 
 	guide_box = HBoxContainer.new()
 	guide_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
@@ -202,10 +216,12 @@ func _ready() -> void:
 	bottom_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	bottom_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
 	root.add_child(bottom_scroll)
-	bottom = HBoxContainer.new()
-	bottom.add_theme_constant_override("separation", 8)
+	bottom_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	bottom = HFlowContainer.new()
+	bottom.add_theme_constant_override("h_separation", 8)
+	bottom.add_theme_constant_override("v_separation", 8)
 	bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bottom.alignment = BoxContainer.ALIGNMENT_CENTER
+	bottom.alignment = FlowContainer.ALIGNMENT_CENTER
 	bottom_scroll.add_child(bottom)
 
 	place_bar = HBoxContainer.new()
@@ -220,12 +236,16 @@ func _ready() -> void:
 	root.add_child(place_bar)
 	place_bar.add_child(_btn("< Pivoter", func(): action.emit("rotate", "-1"), Vector2(130, 80)))
 	place_bar.add_child(_btn("Pivoter >", func(): action.emit("rotate", "1"), Vector2(130, 80)))
+	place_buttons.append(place_bar.get_child(0))
+	place_buttons.append(place_bar.get_child(1))
 	var ok := _btn("Valider", func(): action.emit("validate", ""), Vector2(150, 80))
 	ok.add_theme_stylebox_override("normal", _sb(Color(0.18, 0.45, 0.2, 0.92), 12))
 	place_bar.add_child(ok)
 	var ko := _btn("Annuler", func(): action.emit("cancel", ""), Vector2(130, 80))
 	ko.add_theme_stylebox_override("normal", _sb(Color(0.5, 0.15, 0.12, 0.92), 12))
 	place_bar.add_child(ko)
+	place_buttons.append(ok)
+	place_buttons.append(ko)
 
 	# --- panneau de sélection
 	sel_panel = PanelContainer.new()
@@ -434,6 +454,68 @@ func set_hud(v: bool) -> void:
 
 func hide_title() -> void:
 	title_screen.visible = false
+
+
+## Bascule de disposition portrait / paysage.
+func set_portrait(p: bool) -> void:
+	portrait = p
+	if p:
+		top_label.reparent(top_row2)
+		top_label.add_theme_font_size_override("font_size", 17)
+		top_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		top_label.clip_text = false
+	else:
+		top_label.reparent(top_row1)
+		top_row1.move_child(top_label, 0)
+		top_label.remove_theme_font_size_override("font_size")
+		top_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		top_label.clip_text = true
+	top_row2.visible = p
+	top_row1.alignment = BoxContainer.ALIGNMENT_END if p else BoxContainer.ALIGNMENT_BEGIN
+	var fsz := 17 if p else 20
+	for l in [credits_label, leaks_label]:
+		l.add_theme_font_size_override("font_size", fsz)
+	if fs_btn:
+		fs_btn.custom_minimum_size = Vector2(118, 46) if p else Vector2(140, 48)
+		fs_btn.add_theme_font_size_override("font_size", fsz)
+	carnet_btn.custom_minimum_size = Vector2(96, 46) if p else Vector2(110, 48)
+	carnet_btn.add_theme_font_size_override("font_size", fsz)
+	var top_h := 100.0 if p else 58.0
+	guide_box.offset_top = top_h
+	guide_box.offset_left = -310 if p else -300
+	guide_box.offset_right = 310 if p else 300
+	guide_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if p else TextServer.AUTOWRAP_OFF
+	guide_label.custom_minimum_size = Vector2(330, 0) if p else Vector2.ZERO
+	toast.offset_top = top_h + (78.0 if p else 12.0)
+	toast.offset_left = -300 if p else -360
+	toast.offset_right = 300 if p else 360
+	# caméras : colonne plus étroite
+	right_col.offset_left = -138 if p else -170
+	right_col.offset_top = -190 if p else -170
+	for b in right_col.get_children():
+		b.custom_minimum_size = Vector2(128, 54) if p else Vector2(160, 56)
+		b.add_theme_font_size_override("font_size", 17 if p else 20)
+	# légende : en bas à gauche en portrait
+	if p:
+		legend.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		legend.offset_top = -330
+		legend.offset_bottom = -200
+	else:
+		legend.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		legend.offset_top = 64
+		legend.offset_bottom = 64
+	legend.offset_left = 8
+	# barre du bas : deux lignes possibles
+	bottom_scroll.offset_top = -180 if p else -92
+	# barre de placement
+	place_bar.offset_left = -312 if p else -330
+	place_bar.offset_right = 312 if p else 330
+	place_bar.offset_top = -120 if p else -190
+	place_bar.offset_bottom = -20 if p else -102
+	for b in place_buttons:
+		b.custom_minimum_size = Vector2(146, 88) if p else Vector2(130, 80)
+	sel_panel.offset_top = -160 if p else -120
+	sel_panel.offset_bottom = 160 if p else 120
 
 
 func set_top(text: String, credits: int, leaks: int, show_res: bool) -> void:
