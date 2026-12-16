@@ -732,6 +732,12 @@ func _fit_bottom() -> void:
 		legend.offset_top = legend.offset_bottom - 130.0
 
 
+func set_speed(v: int) -> void:
+	if speed_btn != null and is_instance_valid(speed_btn):
+		speed_btn.text = "Vitesse x%d" % v
+		speed_btn.add_theme_stylebox_override("normal", _sb(Color(0.45, 0.40, 0.18, 0.95) if v > 1 else Color(0.20, 0.23, 0.16, 0.88), 12))
+
+
 func refresh_build(credits: int) -> void:
 	for k in build_buttons:
 		build_buttons[k].disabled = credits < int(D.OUVRAGES[k]["cout"])
@@ -739,8 +745,7 @@ func refresh_build(credits: int) -> void:
 
 func bottom_assault(contre := false) -> void:
 	clear_bottom()
-	speed_btn = _btn("Vitesse x2", func(): action.emit("speed", ""), Vector2(180, 64))
-	speed_btn.toggle_mode = true
+	speed_btn = _btn("Vitesse x1", func(): action.emit("speed", ""), Vector2(180, 64))
 	var vc := _btn("Voir le combat", func(): action.emit("combat", ""), Vector2(200, 64))
 	vc.add_theme_stylebox_override("normal", _sb(Color(0.55, 0.16, 0.12, 0.92), 12))
 	bottom.add_child(vc)

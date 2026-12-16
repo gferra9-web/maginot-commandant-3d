@@ -80,7 +80,7 @@ func setup_ally(t: Node3D, from: Vector2, to: Vector2) -> void:
 	hp = hp_max
 	speed = 7.0
 	position = Vector3(from.x, t.walk_height(from.x, from.y), from.y)
-	_build_tank(Color(0.36, 0.34, 0.22))
+	_build_tank(true)
 
 
 func _build_plane() -> void:
@@ -161,68 +161,130 @@ func _build_squad(n: int) -> void:
 	_build_flash(Vector3(0, 1.3, -0.8))
 
 
-func _build_tank(col := Color(0.30, 0.31, 0.28)) -> void:
-	var hull := _m(col, 0.7, 0.2)
-	var track := _m(Color(0.12, 0.12, 0.11), 0.9)
-	var body := Node3D.new()
-	add_child(body)
-	var b := BoxMesh.new()
-	b.size = Vector3(2.9, 1.2, 5.6)
-	var bi := MeshInstance3D.new()
-	bi.mesh = b
-	bi.material_override = hull
-	bi.position.y = 1.1
-	body.add_child(bi)
-	for sx in [-1.6, 1.6]:
-		var t := BoxMesh.new()
-		t.size = Vector3(0.7, 1.0, 5.9)
-		var ti := MeshInstance3D.new()
-		ti.mesh = t
-		ti.material_override = track
-		ti.position = Vector3(sx, 0.6, 0)
-		body.add_child(ti)
-	var tur := BoxMesh.new()
-	tur.size = Vector3(2.0, 0.9, 2.4)
-	var tu := MeshInstance3D.new()
-	tu.mesh = tur
-	tu.material_override = hull
-	tu.position = Vector3(0, 2.15, 0.3)
-	body.add_child(tu)
-	var gun := CylinderMesh.new()
-	gun.top_radius = 0.07
-	gun.bottom_radius = 0.09
-	gun.height = 2.6
-	gun.radial_segments = 6
-	var g := MeshInstance3D.new()
-	g.mesh = gun
-	g.material_override = track
-	g.rotation.x = PI * 0.5
-	g.position = Vector3(0, 2.15, -2.0)
-	body.add_child(g)
-	# croix de nationalité stylisée
-	var cross := _m(Color(0.9, 0.9, 0.9))
-	for side in [-1.0, 1.0]:
-		var c1 := BoxMesh.new()
-		c1.size = Vector3(0.02, 0.5, 0.12)
-		var ci := MeshInstance3D.new()
-		ci.mesh = c1
-		ci.material_override = cross
-		ci.position = Vector3(side * 1.46, 1.2, 0.6)
-		body.add_child(ci)
-		var c2 := BoxMesh.new()
-		c2.size = Vector3(0.02, 0.12, 0.5)
-		var cj := MeshInstance3D.new()
-		cj.mesh = c2
-		cj.material_override = cross
-		cj.position = Vector3(side * 1.46, 1.2, 0.6)
-		body.add_child(cj)
-	_build_flash(Vector3(0, 2.15, -3.5))
+static var _mesh_cache := {}
+
+
+func _build_tank(french := false) -> void:
+	var key := "b1" if french else "pz"
+	if not _mesh_cache.has(key):
+		_mesh_cache[key] = _b1_mesh() if french else _panzer_mesh()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _mesh_cache[key]
+	add_child(mi)
+	if french:
+		_build_flash(Vector3(0.55, 1.3, -3.9))
+	else:
+		_build_flash(Vector3(0, 2.75, -3.9))
+
+
+static func _wheels(k, x: float, zs: Array, r: float, y: float, c: Color, hub: Color) -> void:
+	for z in zs:
+		k.cyl(r, r, 0.32, Vector3(x, y, z), c, Vector3(0, 0, PI * 0.5), 12)
+		k.cyl(r * 0.35, r * 0.35, 0.36, Vector3(x, y, z), hub, Vector3(0, 0, PI * 0.5), 8)
+
+
+static func _panzer_mesh() -> ArrayMesh:
+	var k = load("res://scripts/mesh_kit.gd").new()
+	var g := Color(0.30, 0.31, 0.31)
+	var gd := Color(0.22, 0.23, 0.23)
+	var trk := Color(0.10, 0.10, 0.09)
+	var rub := Color(0.14, 0.14, 0.13)
+	var wh := Color(0.92, 0.92, 0.9)
+	var bk := Color(0.05, 0.05, 0.05)
+	# caisse
+	k.box(Vector3(2.3, 1.0, 5.2), Vector3(0, 1.15, 0), g)
+	k.box(Vector3(2.3, 0.9, 1.0), Vector3(0, 1.0, -2.8), g, Vector3(-0.55, 0, 0))
+	k.box(Vector3(2.9, 0.7, 3.4), Vector3(0, 1.95, -0.2), g)
+	k.box(Vector3(2.9, 0.5, 0.9), Vector3(0, 1.85, -2.1), g, Vector3(-0.35, 0, 0))
+	k.box(Vector3(1.1, 0.3, 0.35), Vector3(-0.6, 2.15, -2.05), gd) # visière du pilote
+	k.box(Vector3(0.35, 0.18, 0.12), Vector3(-0.6, 2.15, -2.24), bk)
+	# garde-boue
+	for sx in [-1.0, 1.0]:
+		k.box(Vector3(0.6, 0.08, 6.0), Vector3(sx * 1.45, 1.66, -0.1), gd)
+	# train de roulement
+	for sx in [-1.25, 1.25]:
+		k.box(Vector3(0.55, 0.2, 5.4), Vector3(sx, 1.5, -0.1), trk)
+		k.box(Vector3(0.55, 0.15, 4.6), Vector3(sx, 0.1, 0.0), trk)
+		_wheels(k, sx, [-1.85, -1.1, -0.35, 0.4, 1.15, 1.9], 0.42, 0.52, rub, g)
+		_wheels(k, sx, [-2.75], 0.38, 0.95, g, gd)
+		_wheels(k, sx, [2.7], 0.36, 0.85, g, gd)
+		for z in [-1.4, 0.0, 1.4]:
+			k.cyl(0.13, 0.13, 0.25, Vector3(sx, 1.33, z), rub, Vector3(0, 0, PI * 0.5), 6)
+	# tourelle
+	k.box(Vector3(2.0, 0.85, 2.3), Vector3(0, 2.72, 0.2), g)
+	k.box(Vector3(1.6, 0.25, 2.0), Vector3(0, 3.25, 0.25), g)
+	k.box(Vector3(1.5, 0.7, 0.4), Vector3(0, 2.7, -1.05), gd) # masque
+	k.cyl(0.08, 0.1, 2.4, Vector3(0, 2.7, -2.3), gd, Vector3(PI * 0.5, 0, 0), 8)
+	k.cyl(0.13, 0.13, 0.25, Vector3(0, 2.7, -3.5), gd, Vector3(PI * 0.5, 0, 0), 8)
+	k.cyl(0.38, 0.42, 0.45, Vector3(0, 3.55, 0.95), g, Vector3.ZERO, 10) # tourelleau
+	k.box(Vector3(0.7, 0.55, 0.9), Vector3(0, 2.75, 1.6), gd) # coffre arrière
+	for sx in [-1.0, 1.0]:
+		k.box(Vector3(0.06, 0.55, 0.7), Vector3(sx * 1.02, 2.75, 0.0), gd) # trappes latérales
+	# arrière : échappements, outils, antenne
+	k.cyl(0.18, 0.18, 1.6, Vector3(0, 1.0, 2.68), gd, Vector3(0, 0, PI * 0.5), 8)
+	k.box(Vector3(0.12, 0.1, 2.2), Vector3(1.1, 1.75, 0.6), Color(0.35, 0.25, 0.15))
+	k.cyl(0.015, 0.015, 2.4, Vector3(-1.2, 3.1, 1.3), bk, Vector3.ZERO, 4)
+	# croix de nationalité (blanche cernée de noir)
+	for pos in [Vector3(1.47, 1.95, 0.4), Vector3(-1.47, 1.95, 0.4)]:
+		k.box(Vector3(0.03, 0.72, 0.22), pos, wh)
+		k.box(Vector3(0.03, 0.22, 0.72), pos, wh)
+		k.box(Vector3(0.04, 0.6, 0.1), pos, bk)
+		k.box(Vector3(0.04, 0.1, 0.6), pos, bk)
+	k.box(Vector3(0.6, 0.18, 0.03), Vector3(0, 2.0, 1.53), wh)
+	k.box(Vector3(0.18, 0.6, 0.03), Vector3(0, 2.0, 1.53), wh)
+	return k.build()
+
+
+static func _b1_mesh() -> ArrayMesh:
+	var k = load("res://scripts/mesh_kit.gd").new()
+	var kh := Color(0.42, 0.40, 0.26)
+	var br := Color(0.36, 0.27, 0.17)
+	var gr := Color(0.24, 0.30, 0.18)
+	var trk := Color(0.11, 0.11, 0.10)
+	var dk := Color(0.18, 0.18, 0.15)
+	# caisse haute et étroite entre les chenilles
+	k.box(Vector3(1.7, 1.7, 5.8), Vector3(0, 1.75, 0.1), kh)
+	k.box(Vector3(1.7, 1.0, 1.0), Vector3(0, 2.25, -2.9), kh, Vector3(-0.9, 0, 0))
+	# grands caissons de chenilles enveloppants
+	for sx in [-1.0, 1.0]:
+		k.box(Vector3(0.55, 2.1, 6.6), Vector3(sx * 1.15, 1.25, 0), kh)
+		k.cyl(1.05, 1.05, 0.56, Vector3(sx * 1.15, 1.25, -3.2), kh, Vector3(0, 0, PI * 0.5), 14)
+		k.cyl(1.05, 1.05, 0.56, Vector3(sx * 1.15, 1.25, 3.2), kh, Vector3(0, 0, PI * 0.5), 14)
+		k.box(Vector3(0.6, 0.3, 7.2), Vector3(sx * 1.15, 0.15, 0), trk)
+		k.box(Vector3(0.6, 0.18, 6.8), Vector3(sx * 1.15, 2.33, 0), trk)
+		for z in [-2.4, -1.6, -0.8, 0.0, 0.8, 1.6, 2.4]: # goulottes à boue
+			k.box(Vector3(0.05, 0.35, 0.45), Vector3(sx * 1.44, 1.95, z), dk)
+		for z in [-2.8, -1.4, 0.0, 1.4, 2.8]:
+			k.cyl(0.32, 0.32, 0.05, Vector3(sx * 1.44, 0.65, z), dk, Vector3(0, 0, PI * 0.5), 10)
+	# camouflage trois tons
+	k.box(Vector3(1.72, 0.8, 1.6), Vector3(0, 2.3, -0.8), br)
+	k.box(Vector3(1.72, 0.7, 1.4), Vector3(0, 1.4, 1.6), gr)
+	for sx in [-1.0, 1.0]:
+		k.box(Vector3(0.57, 0.9, 1.8), Vector3(sx * 1.15, 1.6, 1.4), br)
+		k.box(Vector3(0.57, 0.8, 1.5), Vector3(sx * 1.15, 0.9, -1.2), gr)
+	# canon de 75 en caisse, à droite
+	k.box(Vector3(0.7, 0.7, 0.6), Vector3(0.45, 1.35, -3.2), dk)
+	k.cyl(0.13, 0.15, 1.1, Vector3(0.45, 1.35, -3.8), dk, Vector3(PI * 0.5, 0, 0), 10)
+	# tourelle APX 1 et canon de 47
+	k.cyl(0.72, 0.8, 0.95, Vector3(0, 3.05, -0.5), kh, Vector3.ZERO, 10)
+	k.cyl(0.4, 0.72, 0.3, Vector3(0, 3.65, -0.5), kh, Vector3.ZERO, 10)
+	k.cyl(0.25, 0.3, 0.3, Vector3(0, 3.95, -0.3), dk, Vector3.ZERO, 8)
+	k.cyl(0.06, 0.08, 1.4, Vector3(0, 3.1, -1.6), dk, Vector3(PI * 0.5, 0, 0), 8)
+	# cocarde tricolore sur la tourelle
+	for sx in [-1.0, 1.0]:
+		k.cyl(0.32, 0.32, 0.03, Vector3(sx * 0.78, 3.05, -0.5), Color(0.75, 0.1, 0.1), Vector3(0, 0, PI * 0.5), 12)
+		k.cyl(0.22, 0.22, 0.04, Vector3(sx * 0.79, 3.05, -0.5), Color(0.92, 0.92, 0.9), Vector3(0, 0, PI * 0.5), 12)
+		k.cyl(0.11, 0.11, 0.05, Vector3(sx * 0.8, 3.05, -0.5), Color(0.1, 0.2, 0.6), Vector3(0, 0, PI * 0.5), 12)
+	# queue de franchissement et grilles arrière
+	k.box(Vector3(1.0, 0.3, 0.8), Vector3(0, 0.9, 3.5), dk)
+	k.box(Vector3(1.2, 0.1, 1.2), Vector3(0, 2.62, 2.2), dk)
+	return k.build()
 
 
 func _build_flash(pos: Vector3) -> void:
 	flash = MeshInstance3D.new()
 	var s := SphereMesh.new()
-	s.radius = 0.8 if kind == "char" else 0.35
+	s.radius = 0.6 if kind == "char" else 0.35
 	s.height = s.radius * 2.0
 	flash.mesh = s
 	var m := StandardMaterial3D.new()

@@ -249,9 +249,13 @@ func _process(delta: float) -> void:
 	if overlay_dirty and overlay_on:
 		_compute_overlay()
 	if phase == Phase.ASSAUT:
-		var d := delta * speed_mult
-		_assaut_step(d)
-	_update_fx(delta)
+		# sous-pas : à x4 ou x8 la simulation reste précise
+		var steps := int(speed_mult)
+		for i in steps:
+			if phase != Phase.ASSAUT:
+				break
+			_assaut_step(minf(delta, 0.05))
+	_update_fx(delta * (speed_mult if phase == Phase.ASSAUT else 1.0))
 	_animate_flags(delta)
 	if phase != Phase.TITRE:
 		_update_guide(delta)
@@ -784,7 +788,8 @@ func _on_action(name: String, arg: String) -> void:
 		"combat_next":
 			_next_combat()
 		"speed":
-			speed_mult = 2.0 if speed_mult < 1.5 else 1.0
+			speed_mult = speed_mult * 2.0 if speed_mult < 7.5 else 1.0
+			ui.set_speed(int(speed_mult))
 		"next":
 			_after_debrief()
 		"goto":
@@ -1289,6 +1294,7 @@ func _start_assault() -> void:
 			_shell_at(ip, 45.0, 8.0)
 	_refresh_top()
 	ui.bottom_assault(contre_dispo)
+	ui.set_speed(int(speed_mult))
 	var parts: Array = []
 	var noms := {"inf": "section(s) d'infanterie", "char": "char(s)", "assaut": "groupe(s) d'assaut", "genie": "groupe(s) de pontonniers", "avion": "Stuka(s)"}
 	for k in ["inf", "char", "assaut", "genie", "avion"]:
@@ -1554,7 +1560,11 @@ func _assaut_step(delta: float) -> void:
 			var was: bool = best.detruit
 			best.damage(dmg)
 			e.show_flash()
-			_tracer(e.world_pos(), best.eye(), tracer_mat_red, 0.07)
+			if e.kind == "char":
+				_muzzle(e.world_pos() + Vector3(0, 0.2, 0) - e.global_transform.basis.z * 3.5, 1.0)
+				_shell(e.world_pos() - e.global_transform.basis.z * 3.5, best.eye(), 0.0, 110.0, false, Callable())
+			else:
+				_burst(e.world_pos(), best.eye(), false, 2)
 			if best.detruit and not was:
 				_on_ouvrage_detruit(best)
 				if bd < 22.0:
@@ -1681,6 +1691,7 @@ func _launch_contre() -> void:
 		return
 	contre_dispo = false
 	ui.bottom_assault(false)
+	ui.set_speed(int(speed_mult))
 	var tgt := Vector2(best.position.x, best.position.z)
 	for k in 2:
 		var a = EnemyScript.new()
@@ -1718,8 +1729,8 @@ func _allies_step(delta: float) -> void:
 			cd = 1.5
 			near.damage(90.0 if near.kind == "char" else 70.0)
 			a.show_flash()
-			_tracer(a.world_pos(), near.world_pos(), tracer_mat, 0.12)
-			_explosion(near.world_pos(), 1.8)
+			_muzzle(a.world_pos() - a.global_transform.basis.z * 3.0, 1.0)
+			_shell(a.world_pos() - a.global_transform.basis.z * 3.0, near.world_pos(), 0.0, 110.0, true, Callable())
 			if near.kind == "char" and not near.dead:
 				a.hp -= 40.0
 		a.set_meta("cd", cd)
@@ -1816,12 +1827,12 @@ func _fire(o, e) -> void:
 	var tp: Vector3 = e.world_pos() + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
 	if e.is_air():
 		if o.kind == "dca":
-			_tracer(o.eye(), tp, tracer_mat, 0.08)
+			_burst(o.eye() + Vector3(0, 1.0, 0), tp, true, 2, 0.12)
 			if randf() < 0.55:
 				_explosion(tp + Vector3(randf_range(-2, 2), randf_range(-2, 2), 0), 1.2)
 				e.damage(o.spec["dmg_air"])
 		else:
-			_tracer(o.eye(), tp, tracer_mat, 0.05)
+			_burst(o.eye(), tp, true, 1)
 			if randf() < 0.3:
 				e.damage(0.6)
 		if not e.dead and e.air_state == "pique" and not e.bomb_done and e.hp < e.hp_max * 0.5:
@@ -1843,14 +1854,15 @@ func _fire(o, e) -> void:
 			stats["seul"] += 1
 	match o.kind:
 		"mg":
-			_tracer(o.eye(), tp, tracer_mat, 0.05)
+			_burst(o.global_position + Vector3(0, 1.85, 0) - o.global_transform.basis.z * 3.2, tp, true, 3)
 			var dm: float = o.spec["dmg_char"] if e.kind == "char" else o.spec["dmg_inf"]
 			if Campagne.a("reibel"):
 				dm *= 1.25
 			e.damage(dm * mult)
 		"ac":
-			_tracer(o.eye(), tp, tracer_mat, 0.12)
-			_explosion(tp, 1.5)
+			var mz: Vector3 = o.global_position + Vector3(0, 1.2, 0) - o.global_transform.basis.z * 5.4
+			_muzzle(mz, 1.2)
+			_shell(mz, tp, 0.0, 130.0, true, Callable())
 			var dm2: float = o.spec["dmg_char"] if e.kind == "char" else o.spec["dmg_inf"]
 			if Campagne.a("canon47"):
 				dm2 *= 1.25
@@ -1858,16 +1870,11 @@ func _fire(o, e) -> void:
 		"art":
 			var impact: Vector3 = e.position + Vector3(randf_range(-4, 4), 0, randf_range(-4, 4))
 			impact.y = terrain.height_at(impact.x, impact.z)
-			_explosion(impact + Vector3(0, 1, 0), 6.0)
-			for x in enemies:
-				if x.dead or x.is_air():
-					continue
-				var d: float = x.position.distance_to(impact)
-				if d < o.spec["aoe"]:
-					var dmg: float = o.spec["dmg"] * (1.0 - d / o.spec["aoe"] * 0.5)
-					if x.kind == "char":
-						dmg *= 0.6
-					x.damage(dmg * (mult if x == e else 1.0))
+			var mz2: Vector3 = o.global_position + Vector3(0, 2.4, 0)
+			if o.turret:
+				mz2 = o.turret.global_position + Vector3(0, 0.6, 0) - o.turret.global_transform.basis.z * 5.0
+			_muzzle(mz2, 2.2)
+			_shell(mz2, impact + Vector3(0, 0.5, 0), 40.0, 150.0, true, _art_hit.bind(o, e, impact, mult))
 
 
 func _tracer(a: Vector3, b: Vector3, m: Material, ttl: float) -> void:
@@ -1929,6 +1936,108 @@ func Terrain_mat_dirt() -> StandardMaterial3D:
 	return _dirt_mat
 
 
+func _art_hit(o, e, impact: Vector3, mult: float) -> void:
+	for x in enemies:
+		if x.dead or x.is_air():
+			continue
+		var d: float = x.position.distance_to(impact)
+		if d < o.spec["aoe"]:
+			var dmg: float = o.spec["dmg"] * (1.0 - d / o.spec["aoe"] * 0.5)
+			if x.kind == "char":
+				dmg *= 0.6
+			x.damage(dmg * (mult if x == e else 1.0))
+
+
+# ---------------------------------------------------------------- effets de tir
+# Mitrailleuse : rafale de balles traçantes fines et rapides, petites gerbes de poussière.
+# Canon / obus : projectile lumineux plus lent, traînée de fumée, explosion et fumée à l'impact.
+
+var _bullet_mesh: BoxMesh
+var _shell_mesh: SphereMesh
+var _puff_mesh: SphereMesh
+var _bullet_fr: StandardMaterial3D
+var _bullet_de: StandardMaterial3D
+var _shell_mat: StandardMaterial3D
+
+
+func _fx_res() -> void:
+	if _bullet_mesh != null:
+		return
+	_bullet_mesh = BoxMesh.new()
+	_bullet_mesh.size = Vector3(0.13, 0.13, 3.6)
+	_shell_mesh = SphereMesh.new()
+	_shell_mesh.radius = 0.45
+	_shell_mesh.height = 0.9
+	_shell_mesh.radial_segments = 8
+	_shell_mesh.rings = 4
+	_puff_mesh = SphereMesh.new()
+	_puff_mesh.radius = 1.0
+	_puff_mesh.height = 2.0
+	_puff_mesh.radial_segments = 8
+	_puff_mesh.rings = 4
+	_bullet_fr = _fx_mat(Color(1.0, 0.92, 0.45))
+	_bullet_de = _fx_mat(Color(1.0, 0.35, 0.25))
+	_shell_mat = _fx_mat(Color(1.0, 0.55, 0.15))
+
+
+func _burst(a: Vector3, b: Vector3, french: bool, n: int, gap := 0.06) -> void:
+	_fx_res()
+	var dist_ab := a.distance_to(b)
+	var dur: float = clamp(dist_ab / 300.0, 0.06, 0.6)
+	for k in n:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _bullet_mesh
+		mi.material_override = _bullet_fr if french else _bullet_de
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		add_child(mi)
+		var jitter := Vector3(randf_range(-0.8, 0.8), randf_range(-0.3, 0.5), randf_range(-0.8, 0.8))
+		fx.append([mi, dur + k * gap, dur + k * gap, "bullet", a, b + jitter, k * gap, dur])
+
+
+func _shell(a: Vector3, b: Vector3, arc: float, speed: float, french: bool, cb: Callable) -> void:
+	_fx_res()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _shell_mesh
+	mi.material_override = _shell_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	mi.global_position = a
+	var dur: float = clamp(a.distance_to(b) / speed, 0.08, 2.5)
+	fx.append([mi, dur, dur, "shell", a, b, arc, cb, 0.0])
+
+
+func _muzzle(p: Vector3, size: float) -> void:
+	_fx_res()
+	var mi := MeshInstance3D.new()
+	mi.mesh = sphere_unit
+	mi.material_override = boom_mat.duplicate()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	mi.global_position = p
+	fx.append([mi, 0.12, 0.12, "boom", size * 0.8])
+	_puff(p, size * 1.2, 1.6, 0.55)
+
+
+func _puff(p: Vector3, size: float, ttl: float, grey: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _puff_mesh
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(grey, grey, grey * 0.95, 0.6)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	mi.global_position = p
+	mi.scale = Vector3.ONE * size * 0.3
+	fx.append([mi, ttl, ttl, "puff", size])
+
+
+func _dust(p: Vector3) -> void:
+	_puff(p, 0.8, 0.5, 0.45)
+
+
 func _update_fx(delta: float) -> void:
 	for f in fx.duplicate():
 		f[1] -= delta
@@ -1936,6 +2045,46 @@ func _update_fx(delta: float) -> void:
 		if f[1] <= 0.0:
 			fx.erase(f)
 			node.queue_free()
+			continue
+		if f[3] == "bullet":
+			var el: float = f[2] - f[1]
+			var t0: float = f[6]
+			if el < t0:
+				continue
+			var u: float = clamp((el - t0) / f[7], 0.0, 1.0)
+			var a: Vector3 = f[4]
+			var b: Vector3 = f[5]
+			node.visible = true
+			node.global_position = a.lerp(b, u)
+			if a.distance_to(b) > 0.5:
+				var dn := (b - a).normalized()
+				node.basis = Basis.looking_at(dn, Vector3.UP if abs(dn.y) < 0.99 else Vector3.RIGHT)
+			if f[1] - delta <= 0.0 and randf() < 0.5:
+				_dust(b)
+			continue
+		if f[3] == "shell":
+			var u2: float = 1.0 - f[1] / f[2]
+			var a2: Vector3 = f[4]
+			var b2: Vector3 = f[5]
+			var p2: Vector3 = a2.lerp(b2, u2) + Vector3(0, float(f[6]) * 4.0 * u2 * (1.0 - u2), 0)
+			node.global_position = p2
+			f[8] = float(f[8]) - delta
+			if f[8] <= 0.0:
+				f[8] = 0.035
+				_puff(p2, 0.9, 0.9, 0.7)
+			if f[1] - delta <= 0.0:
+				_explosion(b2, 3.0 if f[6] == 0.0 else 6.0)
+				_puff(b2 + Vector3(0, 1.5, 0), 4.0, 2.5, 0.3)
+				var cb: Callable = f[7]
+				if cb.is_valid():
+					cb.call()
+			continue
+		if f[3] == "puff":
+			var t3: float = 1.0 - f[1] / f[2]
+			node.scale = Vector3.ONE * f[4] * (0.3 + t3 * 0.9)
+			node.position.y += delta * 1.2
+			var m3: StandardMaterial3D = node.material_override
+			m3.albedo_color.a = 0.6 * (1.0 - t3)
 			continue
 		if f[3] == "boom":
 			var t: float = 1.0 - f[1] / f[2]
@@ -1952,7 +2101,6 @@ func _end_wave() -> void:
 	phase = Phase.BILAN
 	_refresh_top()
 	ui.clear_bottom()
-	speed_mult = 1.0
 	for a in allies:
 		a.queue_free()
 	allies.clear()
@@ -2125,6 +2273,49 @@ func _debug_setup(scenario: String) -> void:
 	match scenario:
 		"camp":
 			ui.show_campagne()
+		"vitrine", "tirs":
+			_start_game()
+			ui.popup_center.visible = false
+			_start_fortify()
+			ui.popup_center.visible = false
+			credits = 999
+			var base := Vector2(-40, 100)
+			for spec in [["mg", Vector2(0, 0), 0.5], ["ac", Vector2(18, -4), 0.2], ["art", Vector2(-20, 6), 0.0], ["obs", Vector2(-6, 20), 0.0]]:
+				_start_placement(spec[0])
+				ghost.rotation.y = spec[2]
+				_place_ghost_at(base + spec[1])
+				_update_ghost()
+				_validate_placement()
+				ui.popup_center.visible = false
+			if overlay_on:
+				_toggle_overlay()
+			var pz = EnemyScript.new()
+			add_child(pz)
+			pz.setup(terrain, "char", "route", 0.0)
+			pz.position = Vector3(base.x + 8, 0, base.y - 22)
+			pz.position.y = terrain.walk_height(pz.position.x, pz.position.z)
+			pz.rotation.y = 2.4
+			var b1 = EnemyScript.new()
+			add_child(b1)
+			b1.setup_ally(terrain, base + Vector2(-14, -20), base)
+			b1.position.y = terrain.walk_height(b1.position.x, b1.position.z)
+			b1.rotation.y = -0.6
+			cmd.position = Vector3(base.x + 2, 0, base.y + 6)
+			cmd.snap()
+			cmd.visible = false
+			yaw = 0.25
+			pitch = -0.3
+			dist = 16.0
+			if scenario == "tirs":
+				cmd.position = Vector3(base.x + 16, 0, base.y - 8)
+				cmd.snap()
+				yaw = PI * 0.5
+				pitch = -0.18
+				dist = 12.0
+				_demo_tirs = [pz]
+				_demo_t = 1.25
+				for o in ouvrages:
+					o.cooldown = {"ac": 1.3, "art": 1.0}.get(o.kind, 0.0)
 		"air", "contre":
 			_debug_setup("niv3d")
 			vague = 5
@@ -2181,6 +2372,7 @@ func _debug_setup(scenario: String) -> void:
 					if contre_dispo and t_assaut > 30.0:
 						_launch_contre()
 					_assaut_step(1.0 / 15.0)
+					_update_fx(1.0 / 15.0)
 					k += 1
 				res.append("v%d:%d/%d f%d" % [w + 1, stats.get("tues", 0), stats.get("total", 0), stats.get("fuites", 0)])
 				if phase == Phase.FIN:
@@ -2299,9 +2491,28 @@ func _debug_setup(scenario: String) -> void:
 					break
 
 
+var _demo_tirs: Array = []
+var _demo_t := 0.0
+
+
 func _physics_process(_d: float) -> void:
 	if _shot_path == "":
 		return
+	if not _demo_tirs.is_empty():
+		_demo_t -= _d
+		var pz = _demo_tirs[0]
+		pz.hp = 999.0
+		stats = {"contact": [], "seul": 0, "croise": 0}
+		for o in ouvrages:
+			o.cooldown -= _d
+			if o.cooldown <= 0.0 and o.kind != "obs":
+				o.cooldown = o.cadence * (1.0 if o.kind == "mg" else 3.0)
+				_fire(o, pz)
+		if _demo_t <= 0.0:
+			_demo_t = 2.0
+			var tgt = ouvrages[1]
+			_muzzle(pz.world_pos() - pz.global_transform.basis.z * 3.5, 1.0)
+			_shell(pz.world_pos() - pz.global_transform.basis.z * 3.5, tgt.eye(), 0.0, 110.0, false, Callable())
 	_shot_frames += 1
 	if _shot_frames == 2:
 		var sc := "titre"
@@ -2315,5 +2526,5 @@ func _physics_process(_d: float) -> void:
 	if _shot_frames == 90:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(_shot_path)
-		print("SHOT ", _shot_path, " ghost=", ghost.position if ghost else null, " yaw=", yaw, " arrow=", ui.guide_arrow_ui.angle, " camfwd=", -cam.global_transform.basis.z, " cmd=", cmd.position, " fuites=", fuites, " stats=", stats)
+		print("SHOT ", _shot_path, " fx=", fx.size(), " demo=", _demo_tirs.size(), " ghost=", ghost.position if ghost else null, " yaw=", yaw, " arrow=", ui.guide_arrow_ui.angle, " camfwd=", -cam.global_transform.basis.z, " cmd=", cmd.position, " fuites=", fuites, " stats=", stats)
 		get_tree().quit()

@@ -184,6 +184,131 @@ func detect_range() -> float:
 
 # ---------------------------------------------------------------- modèles
 
+const KIT = preload("res://scripts/mesh_kit.gd")
+const BETON := Color(0.21, 0.205, 0.19)
+const BETON_F := Color(0.15, 0.148, 0.138)
+const ACIER := Color(0.11, 0.125, 0.115)
+const NOIR := Color(0.03, 0.03, 0.03)
+const HERBE := Color(0.09, 0.16, 0.035)
+const TERRE := Color(0.38, 0.31, 0.21)
+static var _kit_cache := {}
+
+
+func _kit(parent: Node3D, mesh: ArrayMesh) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	parent.add_child(mi)
+	return mi
+
+
+## Merlon de terre gazonnée autour d'un bloc.
+static func _merlon(k, w: float, l: float, h: float) -> void:
+	for sx in [-1.0, 1.0]:
+		k.box(Vector3(3.0, h, l + 1.0), Vector3(sx * (w * 0.5 + 0.9), h * 0.5 - 1.4, 0.6), HERBE, Vector3(0, 0, sx * 0.55))
+	k.box(Vector3(w + 2.0, h, 3.0), Vector3(0, h * 0.5 - 1.4, l * 0.5 + 0.9), HERBE, Vector3(-0.55, 0, 0))
+
+
+## Casemate : béton à pans, visière, créneaux avec armes, fossé diamant, cloche GFM.
+func _casemate(w: float, l: float, h: float, crens: Array, cloche: Array) -> ArrayMesh:
+	var key := "cm_%s" % kind
+	if _kit_cache.has(key):
+		return _kit_cache[key]
+	var k = KIT.new()
+	_merlon(k, w, l, h * 0.75)
+	k.box(Vector3(w, h, l), Vector3(0, h * 0.5 - 0.6, 0), BETON)
+	# arêtes chanfreinées et dalle épaisse avec visière en façade
+	for sx in [-1.0, 1.0]:
+		k.box(Vector3(0.9, h, 0.9), Vector3(sx * w * 0.5, h * 0.5 - 0.6, -l * 0.5), BETON, Vector3(0, PI * 0.25, 0))
+	k.box(Vector3(w + 0.8, 0.7, l + 0.6), Vector3(0, h - 0.25, 0.1), BETON)
+	k.box(Vector3(w + 0.8, 0.5, 1.2), Vector3(0, h - 0.45, -l * 0.5 - 0.5), BETON_F, Vector3(0.35, 0, 0))
+	# traces de coffrage
+	for j in 3:
+		k.box(Vector3(w + 0.02, 0.05, l + 0.02), Vector3(0, 0.3 + j * 0.8, 0), BETON_F)
+	# fossé diamant devant la façade
+	k.box(Vector3(w + 1.0, 0.25, 1.6), Vector3(0, -0.55, -l * 0.5 - 1.2), NOIR)
+	k.box(Vector3(w + 1.0, 1.2, 0.3), Vector3(0, -0.1, -l * 0.5 - 2.1), BETON_F)
+	# créneaux
+	for c in crens:
+		var x: float = c[0]
+		var big: bool = c[1]
+		var cw := 1.5 if big else 1.2
+		k.box(Vector3(cw + 0.5, 1.2, 0.3), Vector3(x, 1.2, -l * 0.5 - 0.05), BETON_F)
+		k.box(Vector3(cw, 0.75, 0.32), Vector3(x, 1.2, -l * 0.5 - 0.1), NOIR)
+		k.box(Vector3(cw * 0.8, 0.6, 0.12), Vector3(x, 1.2, -l * 0.5 - 0.2), ACIER)
+		if big:
+			k.box(Vector3(0.7, 0.55, 0.3), Vector3(x, 1.2, -l * 0.5 - 0.35), ACIER)
+			k.cyl(0.1, 0.13, 1.8, Vector3(x, 1.2, -l * 0.5 - 1.3), ACIER, Vector3(PI * 0.5, 0, 0), 8)
+			k.cyl(0.15, 0.15, 0.2, Vector3(x, 1.2, -l * 0.5 - 2.2), ACIER, Vector3(PI * 0.5, 0, 0), 8)
+		else:
+			for dx in [-0.18, 0.18]:
+				k.cyl(0.045, 0.06, 0.9, Vector3(x + dx, 1.25, -l * 0.5 - 0.7), ACIER, Vector3(PI * 0.5, 0, 0), 6)
+	# cloche GFM sur la dalle
+	var cx: float = cloche[0]
+	var cz: float = cloche[1]
+	k.cyl(1.25, 1.35, 0.35, Vector3(cx, h + 0.25, cz), BETON_F, Vector3.ZERO, 14)
+	k.cyl(0.95, 1.05, 0.7, Vector3(cx, h + 0.75, cz), ACIER, Vector3.ZERO, 14)
+	k.sphere(0.95, Vector3(cx, h + 1.1, cz), ACIER, Vector3(1, 0.55, 1), 14, 5, true)
+	for j in 4:
+		var a := -PI * 0.5 + (j - 1.5) * 0.6
+		k.box(Vector3(0.32, 0.12, 0.1), Vector3(cx + cos(a) * 0.98, h + 0.95, cz + sin(a) * 0.98), NOIR, Vector3(0, -a + PI * 0.5, 0))
+	# périscope, échelons et entrée arrière
+	k.cyl(0.05, 0.05, 1.1, Vector3(-cx * 0.6, h + 0.5, cz * 0.4 + 0.8), ACIER, Vector3.ZERO, 5)
+	k.box(Vector3(1.4, 2.0, 0.3), Vector3(w * 0.25, 0.4, l * 0.5 + 0.05), Color(0.22, 0.25, 0.2))
+	k.box(Vector3(2.2, 0.3, 1.6), Vector3(w * 0.25, -0.5, l * 0.5 + 1.0), BETON_F)
+	var m: ArrayMesh = k.build()
+	_kit_cache[key] = m
+	return m
+
+
+func _bloc_tourelle() -> ArrayMesh:
+	if _kit_cache.has("bt"):
+		return _kit_cache["bt"]
+	var k = KIT.new()
+	_merlon(k, 9.0, 9.0, 1.0)
+	k.cyl(5.0, 5.6, 1.4, Vector3(0, 0.2, 0), BETON, Vector3.ZERO, 24)
+	k.cyl(4.0, 4.4, 0.6, Vector3(0, 1.1, 0), BETON_F, Vector3.ZERO, 24) # avant-cuirasse
+	k.cyl(3.4, 3.4, 0.3, Vector3(0, 1.45, 0), ACIER, Vector3.ZERO, 24)
+	k.box(Vector3(1.0, 0.4, 1.0), Vector3(3.4, 1.6, 2.6), ACIER)
+	k.cyl(0.8, 0.9, 0.7, Vector3(-3.0, 1.6, 3.0), ACIER, Vector3.ZERO, 12)
+	k.sphere(0.8, Vector3(-3.0, 1.95, 3.0), ACIER, Vector3(1, 0.5, 1), 12, 4, true)
+	var m: ArrayMesh = k.build()
+	_kit_cache["bt"] = m
+	return m
+
+
+func _tourelle_75() -> ArrayMesh:
+	if _kit_cache.has("t75"):
+		return _kit_cache["t75"]
+	var k = KIT.new()
+	k.cyl(2.7, 2.8, 0.6, Vector3(0, 0.1, 0), ACIER, Vector3.ZERO, 24)
+	k.sphere(2.7, Vector3(0, 0.4, 0), ACIER, Vector3(1, 0.42, 1), 24, 6, true)
+	k.box(Vector3(2.2, 0.8, 0.6), Vector3(0, 0.65, -2.4), Color(0.22, 0.24, 0.22))
+	for sx in [-0.45, 0.45]:
+		k.cyl(0.11, 0.15, 3.2, Vector3(sx, 0.65, -3.9), ACIER, Vector3(PI * 0.5, 0, 0), 8)
+		k.cyl(0.16, 0.16, 0.25, Vector3(sx, 0.65, -5.45), ACIER, Vector3(PI * 0.5, 0, 0), 8)
+	k.cyl(0.35, 0.35, 0.3, Vector3(0.9, 1.5, 0.8), ACIER, Vector3.ZERO, 8)
+	var m: ArrayMesh = k.build()
+	_kit_cache["t75"] = m
+	return m
+
+
+func _cloche_obs() -> ArrayMesh:
+	if _kit_cache.has("obs"):
+		return _kit_cache["obs"]
+	var k = KIT.new()
+	k.cyl(3.0, 3.6, 0.9, Vector3(0, 0.0, 0), HERBE, Vector3.ZERO, 14)
+	k.cyl(2.0, 2.3, 0.9, Vector3(0, 0.55, 0), BETON, Vector3.ZERO, 16)
+	k.cyl(1.05, 1.15, 1.5, Vector3(0, 1.65, 0), ACIER, Vector3.ZERO, 16)
+	k.sphere(1.05, Vector3(0, 2.4, 0), ACIER, Vector3(1, 0.6, 1), 16, 5, true)
+	for j in 6:
+		var a := j * TAU / 6.0
+		k.box(Vector3(0.42, 0.13, 0.12), Vector3(sin(a) * 1.08, 2.05, cos(a) * 1.08), NOIR, Vector3(0, a, 0))
+	k.cyl(0.07, 0.07, 1.5, Vector3(0.3, 3.2, 0), ACIER, Vector3.ZERO, 6)
+	k.box(Vector3(0.22, 0.25, 0.3), Vector3(0.3, 3.95, -0.08), ACIER)
+	var m: ArrayMesh = k.build()
+	_kit_cache["obs"] = m
+	return m
+
 func _m(c: Color, rough := 0.9, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
@@ -242,47 +367,17 @@ func _build_model() -> void:
 	var earth := _m(Color(0.33, 0.36, 0.2))
 	match kind:
 		"mg":
-			_box(model, Vector3(7.5, 1.2, 7.5), Vector3(0, -0.2, 0.6), earth).scale = Vector3(1.2, 1, 1.2)
-			_box(model, Vector3(6.0, 3.2, 5.0), Vector3(0, 1.0, 0), _concrete)
-			_box(model, Vector3(6.6, 0.5, 5.6), Vector3(0, 2.75, 0), _concrete)
-			_box(model, Vector3(1.6, 0.45, 0.2), Vector3(-1.3, 1.5, -2.52), dark)
-			_box(model, Vector3(1.6, 0.45, 0.2), Vector3(1.3, 1.5, -2.52), dark)
-			_cyl(model, 0.9, 1.0, 1.0, Vector3(1.6, 3.4, 1.0), steel)
-			_dome(model, 0.9, Vector3(1.6, 3.9, 1.0), steel)
-			_cyl(model, 0.04, 0.04, 1.0, Vector3(-1.3, 1.5, -2.9), steel, 6).rotation.x = PI * 0.5
-			_cyl(model, 0.04, 0.04, 1.0, Vector3(1.3, 1.5, -2.9), steel, 6).rotation.x = PI * 0.5
+			_kit(model, _casemate(6.0, 5.0, 3.2, [[-1.3, false], [1.3, false]], [1.7, 1.1]))
 		"ac":
-			_box(model, Vector3(9.5, 1.2, 9.0), Vector3(0, -0.2, 0.6), earth)
-			_box(model, Vector3(8.0, 3.6, 6.0), Vector3(0, 1.2, 0), _concrete)
-			_box(model, Vector3(8.6, 0.6, 6.6), Vector3(0, 3.2, 0), _concrete)
-			_box(model, Vector3(2.0, 1.0, 0.2), Vector3(0, 1.6, -3.02), dark)
-			var gun := _cyl(model, 0.09, 0.12, 2.2, Vector3(0, 1.6, -3.9), steel, 8)
-			gun.rotation.x = PI * 0.5
-			_box(model, Vector3(1.4, 0.4, 0.2), Vector3(2.8, 1.8, -3.02), dark)
-			_cyl(model, 1.0, 1.1, 1.0, Vector3(-2.5, 3.9, 1.2), steel)
-			_dome(model, 1.0, Vector3(-2.5, 4.4, 1.2), steel)
+			_kit(model, _casemate(8.0, 6.0, 3.6, [[0.0, true], [2.7, false]], [-2.6, 1.4]))
 		"art":
-			_cyl(model, 5.5, 6.5, 1.4, Vector3(0, 0.2, 0), earth, 16)
-			_cyl(model, 4.2, 4.6, 1.2, Vector3(0, 0.9, 0), _concrete, 20)
+			_kit(model, _bloc_tourelle())
 			turret = Node3D.new()
-			turret.position = Vector3(0, 1.5, 0)
+			turret.position = Vector3(0, 1.75, 0)
 			model.add_child(turret)
-			_cyl(turret, 2.6, 2.8, 1.0, Vector3(0, 0.3, 0), steel, 18)
-			_dome(turret, 2.6, Vector3(0, 0.8, 0), steel).scale = Vector3(1, 0.45, 1)
-			for sx in [-0.45, 0.45]:
-				var b := _cyl(turret, 0.11, 0.14, 3.2, Vector3(sx, 0.55, -3.6), steel, 8)
-				b.rotation.x = PI * 0.5
+			_kit(turret, _tourelle_75())
 		"obs":
-			_cyl(model, 2.4, 3.0, 0.8, Vector3(0, 0.1, 0), earth, 12)
-			_cyl(model, 1.6, 1.8, 0.8, Vector3(0, 0.6, 0), _concrete, 14)
-			_cyl(model, 1.0, 1.05, 1.6, Vector3(0, 1.6, 0), steel, 14)
-			_dome(model, 1.0, Vector3(0, 2.4, 0), steel)
-			for k in 6:
-				var a := k * TAU / 6.0
-				var s := _box(model, Vector3(0.5, 0.18, 0.1), Vector3(sin(a) * 1.02, 2.0, cos(a) * 1.02), dark)
-				s.rotation.y = a
-			var pole := _cyl(model, 0.03, 0.03, 1.6, Vector3(0.4, 3.4, 0), steel, 5)
-			pole.name = "Periscope"
+			_kit(model, _cloche_obs())
 		"dca":
 			_cyl(model, 3.2, 3.8, 0.9, Vector3(0, 0.1, 0), earth, 12)
 			_cyl(model, 2.4, 2.6, 0.7, Vector3(0, 0.6, 0), _concrete, 14)
