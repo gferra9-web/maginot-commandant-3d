@@ -40,6 +40,8 @@ var cam_buttons := {}
 var overlay_btn: Button
 var view_btn: Button
 var speed_btn: Button
+var pause_btn: Button
+var pause_label: Label
 var bino_vignette: Control
 var build_buttons := {}
 var top_bar: PanelContainer
@@ -672,6 +674,7 @@ func clear_bottom() -> void:
 		c.queue_free()
 	build_buttons.clear()
 	speed_btn = null
+	pause_btn = null
 
 
 func bottom_recon(visited: int, total: int) -> void:
@@ -732,6 +735,25 @@ func _fit_bottom() -> void:
 		legend.offset_top = legend.offset_bottom - 130.0
 
 
+func set_pause(v: bool) -> void:
+	if pause_label == null:
+		pause_label = Label.new()
+		pause_label.text = "PAUSE"
+		pause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		pause_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+		pause_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		pause_label.grow_vertical = Control.GROW_DIRECTION_BOTH
+		pause_label.add_theme_font_size_override("font_size", 52)
+		pause_label.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.04))
+		pause_label.add_theme_constant_override("outline_size", 12)
+		pause_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		top_bar.get_parent().add_child(pause_label)
+	pause_label.visible = v
+	if pause_btn != null and is_instance_valid(pause_btn):
+		pause_btn.text = "Reprendre" if v else "Pause"
+		pause_btn.add_theme_stylebox_override("normal", _sb(Color(0.20, 0.45, 0.25, 0.95) if v else Color(0.20, 0.23, 0.16, 0.88), 12))
+
+
 func set_speed(v: int) -> void:
 	if speed_btn != null and is_instance_valid(speed_btn):
 		speed_btn.text = "Vitesse x%d" % v
@@ -755,6 +777,8 @@ func bottom_assault(contre := false) -> void:
 		cb.add_theme_stylebox_override("normal", _sb(Color(0.20, 0.30, 0.55, 0.92), 12))
 		bottom.add_child(cb)
 	bottom.add_child(speed_btn)
+	pause_btn = _btn("Pause", func(): action.emit("pause", ""), Vector2(140, 64))
+	bottom.add_child(pause_btn)
 	_fit_bottom()
 
 

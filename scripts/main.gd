@@ -71,6 +71,7 @@ var overlay_dirty := true
 var spawn_queue: Array = []
 var t_assaut := 0.0
 var speed_mult := 1.0
+var paused := false
 var stats := {}
 var fx: Array = []
 var tracer_mat: StandardMaterial3D
@@ -248,14 +249,15 @@ func _process(delta: float) -> void:
 			_update_ghost()
 	if overlay_dirty and overlay_on:
 		_compute_overlay()
-	if phase == Phase.ASSAUT:
+	if phase == Phase.ASSAUT and not paused:
 		# sous-pas : à x4 ou x8 la simulation reste précise
 		var steps := int(speed_mult)
 		for i in steps:
 			if phase != Phase.ASSAUT:
 				break
 			_assaut_step(minf(delta, 0.05))
-	_update_fx(delta * (speed_mult if phase == Phase.ASSAUT else 1.0))
+	if not paused:
+		_update_fx(delta * (speed_mult if phase == Phase.ASSAUT else 1.0))
 	_animate_flags(delta)
 	if phase != Phase.TITRE:
 		_update_guide(delta)
@@ -320,6 +322,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					_cancel_placement()
 			KEY_TAB:
 				_toggle_overlay()
+			KEY_P, KEY_SPACE:
+				if phase == Phase.ASSAUT:
+					_set_pause(not paused)
 
 
 # ================================================================ caméra
@@ -787,6 +792,8 @@ func _on_action(name: String, arg: String) -> void:
 			_set_cam("combat")
 		"combat_next":
 			_next_combat()
+		"pause":
+			_set_pause(not paused)
 		"speed":
 			speed_mult = speed_mult * 2.0 if speed_mult < 7.5 else 1.0
 			ui.set_speed(int(speed_mult))
@@ -808,6 +815,12 @@ func _on_action(name: String, arg: String) -> void:
 		"restart":
 			Campagne.lancer_direct = true
 			get_tree().reload_current_scene()
+
+
+## Pause : l'assaut s'arrête, mais on peut toujours regarder et changer de caméra.
+func _set_pause(v: bool) -> void:
+	paused = v and phase == Phase.ASSAUT
+	ui.set_pause(paused)
 
 
 func _toggle_overlay() -> void:
@@ -1295,6 +1308,7 @@ func _start_assault() -> void:
 	_refresh_top()
 	ui.bottom_assault(contre_dispo)
 	ui.set_speed(int(speed_mult))
+	ui.set_pause(paused)
 	var parts: Array = []
 	var noms := {"inf": "section(s) d'infanterie", "char": "char(s)", "assaut": "groupe(s) d'assaut", "genie": "groupe(s) de pontonniers", "avion": "Stuka(s)"}
 	for k in ["inf", "char", "assaut", "genie", "avion"]:
@@ -1692,6 +1706,7 @@ func _launch_contre() -> void:
 	contre_dispo = false
 	ui.bottom_assault(false)
 	ui.set_speed(int(speed_mult))
+	ui.set_pause(paused)
 	var tgt := Vector2(best.position.x, best.position.z)
 	for k in 2:
 		var a = EnemyScript.new()
@@ -2100,6 +2115,7 @@ func _end_wave() -> void:
 		_set_cam("cmd")
 	phase = Phase.BILAN
 	_refresh_top()
+	_set_pause(false)
 	ui.clear_bottom()
 	for a in allies:
 		a.queue_free()
@@ -2273,6 +2289,12 @@ func _debug_setup(scenario: String) -> void:
 	match scenario:
 		"camp":
 			ui.show_campagne()
+		"pause":
+			_debug_setup("niv3d")
+			_start_assault()
+			for k in 300:
+				_assaut_step(1.0 / 15.0)
+			_set_pause(true)
 		"vitrine", "tirs":
 			_start_game()
 			ui.popup_center.visible = false
