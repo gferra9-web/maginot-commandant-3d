@@ -127,7 +127,7 @@ const FICHES := {
 	"champs": {"titre": "Lire les champs de tir",
 		"texte": "Pendant le placement, le sol se colore : vert = vu par un ouvrage, or = vu par deux ouvrages ou plus (tirs croisés), rouge = dans la portée mais caché par le relief ou les arbres (angle mort). Faites disparaître le rouge sur les itinéraires ennemis."},
 	"tirs_croises": {"titre": "Les tirs croisés",
-		"texte": "Deux armes qui tirent sur la même zone depuis deux directions différentes ne laissent aucun abri : ce qui est caché à l'une est vu par l'autre. C'est le principe de la ligne Maginot : des casemates qui se flanquent mutuellement."},
+		"texte": "Deux armes qui tirent sur la même zone depuis deux directions différentes ne laissent aucun abri : ce qui est caché à l'une est vu par l'autre. C'est le principe de la ligne Maginot : des casemates qui se flanquent mutuellement. Sous le feu, le fantassin se jette derrière un arbre, une haie ou un repli du terrain : cet abri le protège du tireur qui le vise, pas de celui qui le prend de flanc."},
 	"appui": {"titre": "L'appui mutuel",
 		"texte": "Une casemate ne peut pas tirer au pied de ses murs (moins de 12 m). Si l'ennemi l'atteint, il la détruit à la grenade et à l'explosif. Placez les ouvrages pour que chacun batte les abords de son voisin."},
 	"camouflage": {"titre": "Le camouflage",

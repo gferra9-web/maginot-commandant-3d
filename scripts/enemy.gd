@@ -32,6 +32,17 @@ var air_target = null
 var air_state := "approche"
 var bomb_done := false
 var gone := false
+# instinct de survie (sections à pied)
+var etat := "marche"      # marche, abri_go, abri, bond
+var cover_pos := Vector2.ZERO
+var cover_dir := 0.0
+var cover_quality := 1.0
+var cover_t := 0.0
+var bond_t := 0.0
+var spread := 1.0
+var calm_t := 0.0
+var next_cover_ok := 0.0
+var prone := false
 
 
 func setup(t: Node3D, k: String, r: String, lat: float, hp_mult := 1.0, speed_mult := 1.0) -> void:
@@ -155,6 +166,7 @@ func _build_squad(n: int) -> void:
 	for o in offs.slice(0, n):
 		var s: Node3D = load("res://scripts/figures.gd").make("allemand")
 		s.position = Vector3(o.x, 0, o.y)
+		s.set_meta("off", Vector2(o.x, o.y - 2.5))
 		s.rotation.y = randf_range(-0.15, 0.15)
 		add_child(s)
 		soldiers.append(s)
@@ -328,6 +340,90 @@ func _kill_soldier(s: Node3D) -> void:
 	get_tree().create_timer(30.0).timeout.connect(s.queue_free)
 
 
+## Sous le feu : la section se disperse et cherche un abri face au tireur.
+func under_fire(shooter: Vector3) -> void:
+	if not is_squad() or dead or arrived:
+		return
+	calm_t = 8.0
+	if assault_target != null:
+		return
+	if etat == "marche" or (etat == "bond" and next_cover_ok <= 0.0):
+		_seek_cover(shooter)
+
+
+func _seek_cover(shooter: Vector3) -> void:
+	next_cover_ok = 6.0
+	var me := Vector2(position.x, position.z)
+	var dg := Vector2(0, 1)
+	if seg < path.size() - 1:
+		dg = (path[seg + 1] - me).normalized()
+	var best := me
+	var bs := -1.0
+	for k in 16:
+		var a := randf() * TAU
+		var r := randf_range(5.0, 22.0)
+		var p := me + Vector2(cos(a), sin(a)) * r
+		if not terrain.in_bounds(p.x, p.y):
+			continue
+		var h: float = terrain.height_at(p.x, p.y)
+		if h < terrain.WATER_Y + 0.3:
+			continue
+		var sc := 0.0
+		if terrain.is_forest(p.x, p.y):
+			sc += 2.0
+		if terrain.near_tree(p, 3.0):
+			sc += 2.0
+		if not terrain.los(shooter, Vector3(p.x, h + 1.0, p.y)):
+			sc += 4.0
+		sc += (p - me).normalized().dot(dg)
+		if sc > bs:
+			bs = sc
+			best = p
+	cover_dir = atan2(shooter.x - position.x, shooter.z - position.z)
+	if bs >= 2.0:
+		cover_pos = best
+		cover_quality = 0.25 if bs >= 4.0 else 0.5
+		etat = "abri_go"
+	else:
+		cover_pos = me
+		cover_quality = 0.7 # à plat ventre sur place
+		etat = "abri"
+		cover_t = randf_range(1.5, 2.5)
+
+
+## Part des dégâts reçus : un abri ne protège que du côté du tireur.
+func cover_factor(shooter: Vector3) -> float:
+	if etat != "abri":
+		return 1.0
+	var ang := atan2(shooter.x - position.x, shooter.z - position.z)
+	if abs(wrapf(ang - cover_dir, -PI, PI)) < deg_to_rad(50.0):
+		return cover_quality
+	return 1.0
+
+
+func _update_squad(delta: float) -> void:
+	next_cover_ok -= delta
+	calm_t -= delta
+	var target_spread := 2.4 if calm_t > 0.0 else 1.0
+	spread = lerp(spread, target_spread, clamp(delta * 1.5, 0.0, 1.0))
+	var want_prone := etat == "abri"
+	for s in soldiers:
+		if s.has_meta("mort"):
+			continue
+		var off: Vector2 = s.get_meta("off", Vector2.ZERO) * spread + Vector2(0, 2.5)
+		s.position.x = off.x
+		s.position.z = off.y
+		var wp: Vector3 = to_global(Vector3(off.x, 0, off.y))
+		var gy: float = terrain.walk_height(wp.x, wp.z) - position.y
+		if want_prone:
+			s.rotation.x = lerp(s.rotation.x, -PI * 0.46, clamp(delta * 6.0, 0.0, 1.0))
+			s.position.y = gy + 0.25
+		else:
+			s.rotation.x = lerp(s.rotation.x, 0.0, clamp(delta * 6.0, 0.0, 1.0))
+			s.position.y = gy
+	prone = want_prone
+
+
 func is_squad() -> bool:
 	return kind == "inf" or kind == "assaut" or kind == "genie"
 
@@ -391,9 +487,28 @@ func advance(delta: float, slow_factor: float) -> void:
 	if block_timer > 0.0:
 		block_timer -= delta
 		return
+	if is_squad():
+		_update_squad(delta)
+		if etat == "abri":
+			cover_t -= delta
+			if cover_t <= 0.0:
+				etat = "bond"
+				bond_t = 3.5
+			_anim(delta, 0.0)
+			return
+		if etat == "bond":
+			bond_t -= delta
+			if bond_t <= 0.0:
+				etat = "marche"
 	var cur := Vector2(position.x, position.z)
 	var goal: Vector2
-	if assault_target != null and is_instance_valid(assault_target) and not assault_target.detruit:
+	if etat == "abri_go":
+		goal = cover_pos
+		if cur.distance_to(goal) < 1.2:
+			etat = "abri"
+			cover_t = randf_range(2.5, 4.5)
+			return
+	elif assault_target != null and is_instance_valid(assault_target) and not assault_target.detruit:
 		goal = Vector2(assault_target.position.x, assault_target.position.z)
 		if cur.distance_to(goal) < 5.0:
 			_anim(delta, 0.0)
@@ -410,6 +525,8 @@ func advance(delta: float, slow_factor: float) -> void:
 		goal = b + perp * (lateral if not ally else 0.0)
 	var to := goal - cur
 	var spd := speed * slow_factor
+	if etat == "abri_go" or etat == "bond":
+		spd *= 1.5
 	if terrain.is_forest(cur.x, cur.y):
 		spd *= 0.75
 	if position.y < terrain.WATER_Y - 0.1 and not terrain.on_bridge(cur.x, cur.y):
@@ -425,7 +542,7 @@ func advance(delta: float, slow_factor: float) -> void:
 				return
 			step *= 0.4 # barques et nage
 	waiting = false
-	if to.length() <= step + 0.5 and assault_target == null:
+	if to.length() <= step + 0.5 and assault_target == null and etat != "abri_go":
 		seg += 1
 	var mv := to.normalized() * minf(step, to.length())
 	cur += mv

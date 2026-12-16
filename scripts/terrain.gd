@@ -24,6 +24,17 @@ var overlay_img: Image
 var overlay_tex: ImageTexture
 var terrain_mat: ShaderMaterial
 var tree_spots: Array = [] # Vector2 des arbres, pour éviter d'y bâtir
+var tree_hash := {}       # case de 8 m -> arbres (abris des fantassins)
+
+
+func near_tree(p: Vector2, r: float) -> bool:
+	var c := Vector2i(int(floor(p.x / 8.0)), int(floor(p.y / 8.0)))
+	for dj in [-1, 0, 1]:
+		for di in [-1, 0, 1]:
+			for q in tree_hash.get(c + Vector2i(di, dj), []):
+				if p.distance_to(q) < r:
+					return true
+	return false
 var flags := {} # clé -> Node3D
 
 
@@ -555,6 +566,12 @@ func _build_trees() -> void:
 		if raw_height(p.x, p.y) > WATER_Y + 1.5 and route_dist(p) > 6.0:
 			spots.append(p)
 	tree_spots = spots.duplicate()
+	tree_hash.clear()
+	for p in tree_spots:
+		var key := Vector2i(int(floor(p.x / 8.0)), int(floor(p.y / 8.0)))
+		if not tree_hash.has(key):
+			tree_hash[key] = []
+		tree_hash[key].append(p)
 	# bois lointains (horizon)
 	for k in 45:
 		var ang := rng.randf() * TAU

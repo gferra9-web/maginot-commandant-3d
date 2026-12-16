@@ -1023,10 +1023,10 @@ func _start_fortify() -> void:
 
 
 func _regles_texte() -> String:
-	var t: Array = []
+	var t: Array = ["[b]Instinct de survie[/b] : sous le feu, les fantassins se dispersent et bondissent d'abri en abri (arbres, haies, bois, replis du terrain). Un abri ne protège que du côté du tireur : croisez les feux."]
 	for r in regles:
 		match r:
-			"feu_croise":
+			"feu_croise_old":
 				t.append("[b]Tirs croisés[/b] : un ennemi pris sous le feu d'une seule direction, même par plusieurs armes côte à côte, est seulement cloué au sol : il ralentit mais garde un tiers de ses forces et finit par passer. Seuls deux feux qui se croisent à au moins 50° l'achèvent. Seul le sol doré compte.")
 			"assaut":
 				t.append("[b]Groupes d'assaut[/b] : ils foncent sur la casemate la plus proche. Elle ne voit pas le pied de ses murs : une voisine doit la couvrir.")
@@ -1568,8 +1568,7 @@ func _assaut_step(delta: float) -> void:
 						e.block_timer = 4.0
 					if o.charges <= 0:
 						o.model.visible = false
-		var pin := 0.5 if (e.has_meta("pin") and float(e.get_meta("pin")) > t_assaut) else 1.0
-		e.advance(delta, pin)
+		e.advance(delta, 1.0)
 		if e.arrived:
 			_on_arrival(e)
 	# le génie ennemi rétablit les ponts détruits
@@ -1942,37 +1941,19 @@ func _fire(o, e) -> void:
 			_bomb(e.position + Vector3(randf_range(-25, 25), 0, randf_range(-25, 25)), e)
 		return
 	var mult := 1.0
-	var pinned := false
-	if e.is_squad() and regles.has("feu_croise"):
-		var to_e: Vector3 = e.position - o.position
-		var ang := atan2(to_e.x, to_e.z)
-		e.hit_by[o.get_instance_id()] = [t_assaut, ang]
-		var croise := false
-		for k in e.hit_by:
-			if k == o.get_instance_id():
-				continue
-			var h: Array = e.hit_by[k]
-			if t_assaut - float(h[0]) < 1.5 and abs(wrapf(float(h[1]) - ang, -PI, PI)) >= deg_to_rad(50.0):
-				croise = true
-				break
-		if croise:
-			mult = 1.4
-			stats["croise"] += 1
-			e.set_meta("cross_t", t_assaut)
-		else:
-			# feu d'une seule direction : l'ennemi est cloué au sol dans son trou d'obus,
-			# il ralentit mais ne peut pas être achevé
-			mult = 0.6
-			stats["seul"] += 1
-			e.set_meta("pin", t_assaut + 1.2)
-			pinned = true
+	if e.is_squad():
+		e.under_fire(o.eye())
+		mult = e.cover_factor(o.position)
+		stats["tirs_inf"] = stats.get("tirs_inf", 0) + 1
+		if mult < 1.0:
+			stats["abri"] = stats.get("abri", 0) + 1
 	match o.kind:
 		"mg":
 			_burst(o.global_position + Vector3(0, 1.85, 0) - o.global_transform.basis.z * 3.2, tp, true, 3)
 			var dm: float = o.spec["dmg_char"] if e.kind == "char" else o.spec["dmg_inf"]
 			if Campagne.a("reibel"):
 				dm *= 1.25
-			_hit(e, dm * mult, pinned)
+			e.damage(dm * mult)
 		"ac":
 			var mz: Vector3 = o.global_position + Vector3(0, 1.2, 0) - o.global_transform.basis.z * 5.4
 			_muzzle(mz, 1.2)
@@ -1980,7 +1961,7 @@ func _fire(o, e) -> void:
 			var dm2: float = o.spec["dmg_char"] if e.kind == "char" else o.spec["dmg_inf"]
 			if Campagne.a("canon47"):
 				dm2 *= 1.25
-			_hit(e, dm2 * mult, pinned)
+			e.damage(dm2 * mult)
 		"art":
 			var impact: Vector3 = e.position + Vector3(randf_range(-4, 4), 0, randf_range(-4, 4))
 			impact.y = terrain.height_at(impact.x, impact.z)
@@ -2050,14 +2031,6 @@ func Terrain_mat_dirt() -> StandardMaterial3D:
 	return _dirt_mat
 
 
-## Dégâts d'un tir direct ; sous la règle des tirs croisés, un ennemi pris d'une seule
-## direction ne descend pas sous son plancher (il reste cloué au sol, vivant).
-func _hit(e, amount: float, capped: bool) -> void:
-	if capped:
-		amount = minf(amount, maxf(0.0, e.hp - e.hp_max * 0.35))
-	e.damage(amount)
-
-
 func _art_hit(o, e, impact: Vector3, mult: float) -> void:
 	for x in enemies:
 		if x.dead or x.is_air():
@@ -2067,6 +2040,8 @@ func _art_hit(o, e, impact: Vector3, mult: float) -> void:
 			var dmg: float = o.spec["dmg"] * (1.0 - d / o.spec["aoe"] * 0.5)
 			if x.kind == "char":
 				dmg *= 0.6
+			if x.is_squad() and x.spread > 1.6:
+				dmg *= 0.6 # section dispersée : un obus en touche moins
 			x.damage(dmg * (mult if x == e else 1.0))
 
 
@@ -2252,8 +2227,9 @@ func _end_wave() -> void:
 	if not stats["contact"].is_empty():
 		conseils.append("Attaqué(s) au contact : %s. Aucun voisin ne battait ses abords : pensez à l'appui mutuel." % ", ".join(stats["contact"]))
 		_unlock("appui", false)
-	if regles.has("feu_croise") and stats["seul"] > stats["croise"] * 2:
-		conseils.append("La plupart de vos tirs venaient d'une seule direction (l'ennemi n'était que cloué au sol). Entasser des ouvrages côte à côte ne sert à rien : placez-les de part et d'autre de l'axe, pour que leurs tirs se croisent à au moins 50°.")
+	var ti: int = stats.get("tirs_inf", 0)
+	if ti > 40 and float(stats.get("abri", 0)) / ti > 0.35:
+		conseils.append("%d %% de vos tirs ont frappé des fantassins à l'abri (arbres, haies, replis du terrain). Un abri ne protège que du côté du tireur : prenez-les sous deux feux qui se croisent." % int(100.0 * stats.get("abri", 0) / ti))
 	if not stats["vide"].is_empty():
 		conseils.append("À court de munitions : %s. Un dépôt à moins de 120 m les aurait ravitaillés." % ", ".join(stats["vide"].keys()))
 	if not stats["sans_courant"].is_empty():
@@ -2404,14 +2380,32 @@ func _auto_place() -> void:
 	for o in ouvrages:
 		if not o.is_obstacle():
 			o.set_camo(true)
-	if regles.has("feu_croise"):
-		credits = 0
 
 
 func _debug_setup(scenario: String) -> void:
 	match scenario:
 		"camp":
 			ui.show_campagne()
+		"abri":
+			_debug_setup("niv3d")
+			vague = 4
+			_start_assault()
+			var tgt = null
+			for k in 900:
+				_assaut_step(1.0 / 15.0)
+				for e in enemies:
+					if not e.dead and e.is_squad() and e.etat == "abri" and e.spread > 2.0:
+						tgt = e
+				if tgt != null and k > 200:
+					break
+			if overlay_on:
+				_toggle_overlay()
+			if tgt != null:
+				combat_ref = tgt
+				_set_cam("combat")
+				combat_dist = 16.0
+				cam.global_position = tgt.position + Vector3(0, 12, 14)
+			print("ABRI ", tgt != null, " abri=", stats.get("abri", 0), "/", stats.get("tirs_inf", 0))
 		"vueo", "vuea":
 			_debug_setup("niv3d")
 			vague = 3

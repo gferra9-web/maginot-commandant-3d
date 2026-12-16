@@ -5,7 +5,7 @@ extends RefCounted
 const NB_VAGUES := 10
 
 ## Règles spéciales possibles :
-## feu_croise, assaut, artillerie, munitions, energie, brouillard, genie, contre_attaque, aviation
+## assaut, artillerie, munitions, energie, brouillard, genie, contre_attaque, aviation
 const NIVEAUX := [
 	{
 		"nom": "La crête", "notion": "Relief et angles morts", "fiche": "crete",
@@ -33,8 +33,8 @@ const NIVEAUX := [
 	},
 	{
 		"nom": "La plaine de la Sarre", "notion": "Tirs croisés", "fiche": "tirs_croises",
-		"intro": "Une plaine nue entre deux bois. Les fantassins ennemis s'abritent dans les trous d'obus : le feu venu d'une seule direction, même de dix casemates alignées, ne fait que les clouer au sol. Ils rampent et finissent par passer. Il faut les prendre sous deux feux qui se croisent : placez vos armes de part et d'autre de chaque axe",
-		"regles": ["feu_croise"], "ouvrages": ["mg", "ac", "barb", "rails"], "credits": 120, "chars_des": 3,
+		"intro": "Une plaine nue entre deux bois. Sous le feu, les fantassins ennemis se dispersent et bondissent d'abri en abri : arbres, haies, trous d'obus, replis du terrain. Un abri ne protège que du côté du tireur : pris sous deux feux qui se croisent, ils n'ont plus de refuge. Placez vos armes de part et d'autre de chaque axe",
+		"regles": [], "ouvrages": ["mg", "ac", "barb", "rails"], "credits": 120, "chars_des": 3,
 		"terrain": {
 			"seed": 1941, "base": 10.0, "noise": 2.5,
 			"ridges": [{"z": 70.0, "h": 8.0, "w": 50.0, "col_x": 0.0, "col_w": 30.0, "col": 0.3}],
@@ -242,7 +242,7 @@ const NIVEAUX := [
 	{
 		"nom": "La dernière ligne", "notion": "Synthèse : tout ensemble", "fiche": "synthese",
 		"intro": "La bataille décisive. Relief, tirs croisés, appui mutuel, camouflage, logistique, observation, génie, réserve et DCA : toutes vos leçons sont nécessaires à la fois.",
-		"regles": ["feu_croise", "assaut", "artillerie", "munitions", "energie", "genie", "contre_attaque", "aviation"],
+		"regles": ["assaut", "artillerie", "munitions", "energie", "genie", "contre_attaque", "aviation"],
 		"ouvrages": ["mg", "ac", "art", "obs", "dca", "depot", "centrale", "caserne", "mines", "barb", "rails"], "credits": 260, "chars_des": 1,
 		"obs_ennemi": Vector3(-60, 0, -195),
 		"terrain": {
