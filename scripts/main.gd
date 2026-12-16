@@ -1027,7 +1027,7 @@ func _regles_texte() -> String:
 	for r in regles:
 		match r:
 			"feu_croise":
-				t.append("[b]Tirs croisés[/b] : un ennemi touché par une seule arme ne subit que 45 % des dégâts, par deux armes 140 %.")
+				t.append("[b]Tirs croisés[/b] : un ennemi pris sous le feu d'une seule direction, même par plusieurs armes côte à côte, est seulement cloué au sol : il ralentit mais garde un tiers de ses forces et finit par passer. Seuls deux feux qui se croisent à au moins 50° l'achèvent. Seul le sol doré compte.")
 			"assaut":
 				t.append("[b]Groupes d'assaut[/b] : ils foncent sur la casemate la plus proche. Elle ne voit pas le pied de ses murs : une voisine doit la couvrir.")
 			"artillerie":
@@ -1255,6 +1255,9 @@ func _compute_overlay() -> void:
 				obs[i] = 1
 	var res: int = terrain.OV_RES
 	var ocell: float = terrain.SIZE / res
+	var ang1 := PackedFloat32Array()
+	ang1.resize(n)
+	var min_sep := deg_to_rad(50.0)
 	for o in list:
 		if not (o.kind == "mg" or o.kind == "ac"):
 			continue
@@ -1265,13 +1268,18 @@ func _compute_overlay() -> void:
 			var c := v[i]
 			if c == 0:
 				continue
+			var cx: float = -terrain.HALF + (i % res + 0.5) * ocell
+			var cz: float = -terrain.HALF + (i / res + 0.5) * ocell
 			if c == 2 and fog and obs[i] == 0:
-				var cx: float = -terrain.HALF + (i % res + 0.5) * ocell
-				var cz: float = -terrain.HALF + (i / res + 0.5) * ocell
 				if Vector2(cx - ox, cz - oz).length() > 75.0:
 					c = 1
 			if c == 2:
-				cnt[i] = min(cnt[i] + 1, 9)
+				var a := atan2(cx - ox, cz - oz)
+				if cnt[i] == 0:
+					cnt[i] = 1
+					ang1[i] = a
+				elif cnt[i] == 1 and abs(wrapf(a - ang1[i], -PI, PI)) >= min_sep:
+					cnt[i] = 2
 			else:
 				dead[i] = 1
 	var img: Image = terrain.overlay_img
@@ -1560,7 +1568,8 @@ func _assaut_step(delta: float) -> void:
 						e.block_timer = 4.0
 					if o.charges <= 0:
 						o.model.visible = false
-		e.advance(delta, 1.0)
+		var pin := 0.5 if (e.has_meta("pin") and float(e.get_meta("pin")) > t_assaut) else 1.0
+		e.advance(delta, pin)
 		if e.arrived:
 			_on_arrival(e)
 	# le génie ennemi rétablit les ponts détruits
@@ -1933,25 +1942,37 @@ func _fire(o, e) -> void:
 			_bomb(e.position + Vector3(randf_range(-25, 25), 0, randf_range(-25, 25)), e)
 		return
 	var mult := 1.0
+	var pinned := false
 	if e.is_squad() and regles.has("feu_croise"):
-		e.hit_by[o.get_instance_id()] = t_assaut
-		var n := 0
+		var to_e: Vector3 = e.position - o.position
+		var ang := atan2(to_e.x, to_e.z)
+		e.hit_by[o.get_instance_id()] = [t_assaut, ang]
+		var croise := false
 		for k in e.hit_by:
-			if t_assaut - float(e.hit_by[k]) < 1.5:
-				n += 1
-		if n >= 2:
+			if k == o.get_instance_id():
+				continue
+			var h: Array = e.hit_by[k]
+			if t_assaut - float(h[0]) < 1.5 and abs(wrapf(float(h[1]) - ang, -PI, PI)) >= deg_to_rad(50.0):
+				croise = true
+				break
+		if croise:
 			mult = 1.4
 			stats["croise"] += 1
+			e.set_meta("cross_t", t_assaut)
 		else:
-			mult = 0.45
+			# feu d'une seule direction : l'ennemi est cloué au sol dans son trou d'obus,
+			# il ralentit mais ne peut pas être achevé
+			mult = 0.6
 			stats["seul"] += 1
+			e.set_meta("pin", t_assaut + 1.2)
+			pinned = true
 	match o.kind:
 		"mg":
 			_burst(o.global_position + Vector3(0, 1.85, 0) - o.global_transform.basis.z * 3.2, tp, true, 3)
 			var dm: float = o.spec["dmg_char"] if e.kind == "char" else o.spec["dmg_inf"]
 			if Campagne.a("reibel"):
 				dm *= 1.25
-			e.damage(dm * mult)
+			_hit(e, dm * mult, pinned)
 		"ac":
 			var mz: Vector3 = o.global_position + Vector3(0, 1.2, 0) - o.global_transform.basis.z * 5.4
 			_muzzle(mz, 1.2)
@@ -1959,7 +1980,7 @@ func _fire(o, e) -> void:
 			var dm2: float = o.spec["dmg_char"] if e.kind == "char" else o.spec["dmg_inf"]
 			if Campagne.a("canon47"):
 				dm2 *= 1.25
-			e.damage(dm2 * mult)
+			_hit(e, dm2 * mult, pinned)
 		"art":
 			var impact: Vector3 = e.position + Vector3(randf_range(-4, 4), 0, randf_range(-4, 4))
 			impact.y = terrain.height_at(impact.x, impact.z)
@@ -2027,6 +2048,14 @@ func Terrain_mat_dirt() -> StandardMaterial3D:
 		_dirt_mat = StandardMaterial3D.new()
 		_dirt_mat.albedo_color = Color(0.28, 0.22, 0.16)
 	return _dirt_mat
+
+
+## Dégâts d'un tir direct ; sous la règle des tirs croisés, un ennemi pris d'une seule
+## direction ne descend pas sous son plancher (il reste cloué au sol, vivant).
+func _hit(e, amount: float, capped: bool) -> void:
+	if capped:
+		amount = minf(amount, maxf(0.0, e.hp - e.hp_max * 0.35))
+	e.damage(amount)
 
 
 func _art_hit(o, e, impact: Vector3, mult: float) -> void:
@@ -2224,7 +2253,7 @@ func _end_wave() -> void:
 		conseils.append("Attaqué(s) au contact : %s. Aucun voisin ne battait ses abords : pensez à l'appui mutuel." % ", ".join(stats["contact"]))
 		_unlock("appui", false)
 	if regles.has("feu_croise") and stats["seul"] > stats["croise"] * 2:
-		conseils.append("La plupart de vos tirs venaient d'une seule arme (dégâts réduits à 45 %). Croisez les feux : deux armes sur la même zone, depuis deux directions.")
+		conseils.append("La plupart de vos tirs venaient d'une seule direction (l'ennemi n'était que cloué au sol). Entasser des ouvrages côte à côte ne sert à rien : placez-les de part et d'autre de l'axe, pour que leurs tirs se croisent à au moins 50°.")
 	if not stats["vide"].is_empty():
 		conseils.append("À court de munitions : %s. Un dépôt à moins de 120 m les aurait ravitaillés." % ", ".join(stats["vide"].keys()))
 	if not stats["sans_courant"].is_empty():
@@ -2243,7 +2272,7 @@ func _end_wave() -> void:
 		conseils.append("Dispositif solide : l'ennemi a été vu et battu sur tout son parcours. Bravo, mon commandant.")
 	txt += "[b]Retour d'expérience :[/b]\n- " + "\n- ".join(conseils)
 	if vague + 1 < N.NB_VAGUES:
-		var renf := 25 + (10 if Campagne.a("intendance") else 0)
+		var renf := 20 + (10 if Campagne.a("intendance") else 0)
 		if epreuves.has("penurie"):
 			renf = int(renf / 2)
 		credits += renf
@@ -2326,8 +2355,22 @@ func _auto_place() -> void:
 				var q := pts[k].lerp(pts[k + 1], t / 10.0)
 				if abs(q.y - zline) < abs(best.y - zline):
 					best = q
-		plan.append(["mg", best + Vector2(22, 8), 0.3])
-		plan.append(["mg", best + Vector2(-22, 8), -0.3])
+		var mode := "std"
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("--place="):
+				mode = a.substr(8)
+		if mode == "stack":
+			for dx in [-16.0, -8.0, 0.0, 8.0, 16.0]:
+				plan.append(["mg", best + Vector2(dx, 25), 0.0])
+		elif mode == "cross":
+			for sx in [-1.0, 1.0]:
+				var pos := best + Vector2(sx * 45.0, 25.0)
+				var aim := best + Vector2(0, -40) - pos
+				plan.append(["mg", pos, atan2(-aim.x, -aim.y)])
+				plan.append(["mg", pos + Vector2(0, 12), atan2(-aim.x, -aim.y)])
+		else:
+			plan.append(["mg", best + Vector2(22, 8), 0.3])
+			plan.append(["mg", best + Vector2(-22, 8), -0.3])
 		plan.append(["ac", best + Vector2(0, 30), 0.0])
 		plan.append(["barb", best + Vector2(0, -15), 0.0])
 		plan.append(["mines", best + Vector2(0, -30), 0.0])
@@ -2361,6 +2404,8 @@ func _auto_place() -> void:
 	for o in ouvrages:
 		if not o.is_obstacle():
 			o.set_camo(true)
+	if regles.has("feu_croise"):
+		credits = 0
 
 
 func _debug_setup(scenario: String) -> void:

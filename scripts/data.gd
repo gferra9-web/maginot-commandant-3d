@@ -71,9 +71,9 @@ const ORDRE_OUVRAGES := ["mg", "ac", "art", "obs", "dca", "depot", "centrale", "
 
 const ENNEMIS := {
 	"inf": {"nom": "Section d'infanterie", "hp": 100.0, "vitesse": 3.3, "portee": 70.0,
-		"dmg": 3.0, "prime": 2},
+		"dmg": 3.0, "prime": 1},
 	"char": {"nom": "Char", "hp": 380.0, "vitesse": 4.6, "portee": 150.0,
-		"dmg": 8.0, "prime": 6},
+		"dmg": 8.0, "prime": 4},
 	"assaut": {"nom": "Groupe d'assaut", "hp": 85.0, "vitesse": 4.0, "portee": 40.0,
 		"dmg": 3.0, "prime": 3},
 	"genie": {"nom": "Pontonniers du génie", "hp": 70.0, "vitesse": 3.2, "portee": 50.0,
@@ -168,7 +168,7 @@ const FICHES_NIVEAUX := {
 	"synthese": {"titre": "La synthèse",
 		"texte": "Lisez le terrain, croisez vos feux, faites-vous couvrir mutuellement, camouflez, ravitaillez, observez, minez, gardez une réserve et protégez le ciel. Chaque erreur se paiera."},
 	"feu_croise_regle": {"titre": "Règle de ce secteur : tirs croisés",
-		"texte": "Un ennemi touché par un seul ouvrage ne subit que 45 % des dégâts : il est à l'abri dans un trou d'obus. Touché par deux ouvrages ou plus en même temps, il subit 140 % des dégâts."},
+		"texte": "Un ennemi pris sous le feu d'une seule direction se jette dans un trou d'obus : il est cloué au sol, ralentit, mais garde un tiers de ses forces. Plusieurs armes alignées côte à côte ne changent rien. Pris par deux feux qui se croisent à au moins 50°, il n'a plus d'abri et tombe. Sur la carte, seul le sol doré marque de vrais tirs croisés."},
 }
 
 ## Points de reconnaissance : clé de fiche, position (x, z)

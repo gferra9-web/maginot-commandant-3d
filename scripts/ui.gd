@@ -231,7 +231,7 @@ func _ready() -> void:
 	lg.custom_minimum_size = Vector2(250, 0)
 	lg.add_theme_font_size_override("normal_font_size", 17)
 	lg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lg.text = "[color=#5fd36a]■[/color] vu par 1 casemate\n[color=#ffcc22]■[/color] tirs croisés (2+)\n[color=#ff4433]■[/color] angle mort (caché)\n[color=#5aa0ff]■[/color] observé (artillerie)"
+	lg.text = "[color=#5fd36a]■[/color] vu par 1 casemate\n[color=#ffcc22]■[/color] tirs croisés (2 directions)\n[color=#ff4433]■[/color] angle mort (caché)\n[color=#5aa0ff]■[/color] observé (artillerie)"
 	legend.add_child(lg)
 	legend.visible = false
 	root.add_child(legend)

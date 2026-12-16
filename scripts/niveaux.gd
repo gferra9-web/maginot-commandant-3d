@@ -33,7 +33,7 @@ const NIVEAUX := [
 	},
 	{
 		"nom": "La plaine de la Sarre", "notion": "Tirs croisés", "fiche": "tirs_croises",
-		"intro": "Une plaine nue entre deux bois. Les fantassins ennemis s'abritent dans les trous d'obus : une arme seule ne fait que les clouer au sol (dégâts réduits). Pris sous deux feux venant de deux directions, ils n'ont plus d'abri (dégâts renforcés).",
+		"intro": "Une plaine nue entre deux bois. Les fantassins ennemis s'abritent dans les trous d'obus : le feu venu d'une seule direction, même de dix casemates alignées, ne fait que les clouer au sol. Ils rampent et finissent par passer. Il faut les prendre sous deux feux qui se croisent : placez vos armes de part et d'autre de chaque axe",
 		"regles": ["feu_croise"], "ouvrages": ["mg", "ac", "barb", "rails"], "credits": 120, "chars_des": 3,
 		"terrain": {
 			"seed": 1941, "base": 10.0, "noise": 2.5,
