@@ -71,6 +71,11 @@ var overlay_dirty := true
 var spawn_queue: Array = []
 var t_assaut := 0.0
 var speed_mult := 1.0
+var view_ouv = null
+var view_yaw := 0.0
+var view_pitch := 0.0
+var view_free := 0.0
+var view_fov := 55.0
 var paused := false
 var stats := {}
 var fx: Array = []
@@ -343,6 +348,8 @@ func _set_cam(mode: String) -> void:
 			return
 		if cam_mode != "combat":
 			combat_focus = e.position
+	if mode != "ouvrage":
+		ui.set_view_frame("")
 	if mode == "jum":
 		bino_pitch = 0.0
 		ui.show_toast("Jumelles : vous voyez ce que verrait un ouvrage placé ici.")
@@ -387,6 +394,26 @@ func _update_camera(delta: float) -> void:
 			target = cp + Vector3(0, 0, combat_dist).rotated(Vector3.RIGHT, -0.55).rotated(Vector3.UP, yaw)
 			target.y = max(target.y, terrain.height_at(target.x, target.z) + 3.0)
 			look = cp
+		"ouvrage":
+			if view_ouv == null or not is_instance_valid(view_ouv):
+				_set_cam("cmd")
+				return
+			var o = view_ouv
+			var eye: Vector3 = _view_eye(o)
+			target = eye
+			smooth = 1.0
+			fov = view_fov
+			view_free -= delta
+			var tg = o.target
+			if view_free <= 0.0 and tg != null and is_instance_valid(tg) and not tg.dead:
+				var to: Vector3 = tg.world_pos() - eye
+				var want_yaw := atan2(-to.x, -to.z)
+				var want_pitch := atan2(to.y, Vector2(to.x, to.z).length())
+				view_yaw = lerp_angle(view_yaw, want_yaw, 1.0 - exp(-delta * 5.0))
+				view_pitch = lerp(view_pitch, want_pitch, 1.0 - exp(-delta * 5.0))
+			look = eye + Vector3(0, 0, -1).rotated(Vector3.RIGHT, view_pitch).rotated(Vector3.UP, view_yaw)
+			cam_look = look
+			ui.set_view_info(o, tg if (tg != null and is_instance_valid(tg) and not tg.dead) else null)
 		"carte":
 			var piv := Vector3(map_focus.x, terrain.height_at(map_focus.x, map_focus.y), map_focus.y)
 			target = piv + Vector3(0, map_height, map_height * 0.42).rotated(Vector3.UP, yaw)
@@ -413,6 +440,10 @@ func _drag(rel: Vector2) -> void:
 			bino_pitch = clamp(bino_pitch - rel.y * 0.0025 * bino_fov / 24.0, -0.7, 0.5)
 		"combat":
 			yaw -= rel.x * 0.006
+		"ouvrage":
+			view_yaw -= rel.x * 0.004 * view_fov / 55.0
+			view_pitch = clamp(view_pitch - rel.y * 0.003, -0.6, 0.6)
+			view_free = 3.0
 		"carte":
 			var k := map_height * 0.0028
 			var right := Vector2(cos(yaw), -sin(yaw))
@@ -431,6 +462,8 @@ func _zoom(f: float) -> void:
 			map_height = clamp(map_height * f, 40.0, 420.0)
 		"combat":
 			combat_dist = clamp(combat_dist * f, 12.0, 160.0)
+		"ouvrage":
+			view_fov = clamp(view_fov * f, 12.0, 75.0)
 
 
 # ================================================================ entrées tactiles / souris
@@ -794,6 +827,8 @@ func _on_action(name: String, arg: String) -> void:
 			_next_combat()
 		"pause":
 			_set_pause(not paused)
+		"vue_ouvrage":
+			_next_view_ouvrage()
 		"speed":
 			speed_mult = speed_mult * 2.0 if speed_mult < 7.5 else 1.0
 			ui.set_speed(int(speed_mult))
@@ -815,6 +850,49 @@ func _on_action(name: String, arg: String) -> void:
 		"restart":
 			Campagne.lancer_direct = true
 			get_tree().reload_current_scene()
+
+
+## Vue depuis l'intérieur d'un ouvrage : créneau, cloche ou périscope de tourelle.
+func _view_list() -> Array:
+	var l: Array = []
+	for o in ouvrages:
+		if not o.detruit and (o.is_shooter() or o.kind == "obs"):
+			l.append(o)
+	return l
+
+
+func _next_view_ouvrage() -> void:
+	var l := _view_list()
+	if l.is_empty():
+		ui.show_toast("Aucun ouvrage armé en état.")
+		return
+	var i := l.find(view_ouv) if cam_mode == "ouvrage" else -1
+	view_ouv = l[(i + 1) % l.size()]
+	var fwd: Vector3 = -view_ouv.global_transform.basis.z
+	view_yaw = atan2(-fwd.x, -fwd.z)
+	view_pitch = -0.05
+	view_free = 0.0
+	view_fov = 55.0
+	_set_cam("ouvrage")
+	ui.set_view_frame(view_ouv.kind)
+	ui.show_toast("Vous êtes dans : %s. Glissez pour regarder, pincez pour zoomer." % view_ouv.label_text(), 3.0)
+
+
+func _view_eye(o) -> Vector3:
+	var fwd: Vector3 = -o.global_transform.basis.z
+	var base: Vector3 = o.global_position
+	match o.kind:
+		"mg":
+			return base + Vector3(0, 1.35, 0) + fwd * 2.9
+		"ac":
+			return base + Vector3(0, 1.35, 0) + fwd * 3.4
+		"art":
+			return base + Vector3(0, 3.6, 0)
+		"obs":
+			return base + Vector3(0, 2.75, 0)
+		"dca":
+			return base + Vector3(0, 2.6, 0)
+	return base + Vector3(0, 2.5, 0)
 
 
 ## Pause : l'assaut s'arrête, mais on peut toujours regarder et changer de caméra.
@@ -2111,7 +2189,7 @@ func _update_fx(delta: float) -> void:
 # ================================================================ bilans
 
 func _end_wave() -> void:
-	if cam_mode == "combat":
+	if cam_mode == "combat" or cam_mode == "ouvrage":
 		_set_cam("cmd")
 	phase = Phase.BILAN
 	_refresh_top()
@@ -2289,6 +2367,22 @@ func _debug_setup(scenario: String) -> void:
 	match scenario:
 		"camp":
 			ui.show_campagne()
+		"vueo", "vuea":
+			_debug_setup("niv3d")
+			vague = 3
+			_start_assault()
+			for k in 500:
+				_assaut_step(1.0 / 15.0)
+			if overlay_on:
+				_toggle_overlay()
+			for o in ouvrages:
+				if o.kind == ("mg" if scenario == "vueo" else "art") and o.target != null:
+					view_ouv = o
+			if view_ouv == null:
+				_next_view_ouvrage()
+			else:
+				_set_cam("ouvrage")
+				ui.set_view_frame(view_ouv.kind)
 		"pause":
 			_debug_setup("niv3d")
 			_start_assault()

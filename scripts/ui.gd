@@ -41,6 +41,8 @@ var overlay_btn: Button
 var view_btn: Button
 var speed_btn: Button
 var pause_btn: Button
+var view_frame: Control
+var view_info: Label
 var pause_label: Label
 var bino_vignette: Control
 var build_buttons := {}
@@ -80,6 +82,23 @@ func _ready() -> void:
 	bino_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bino_vignette.visible = false
 	root.add_child(bino_vignette)
+
+	view_frame = _ViewFrame.new()
+	view_frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	view_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view_frame.visible = false
+	root.add_child(view_frame)
+	view_info = Label.new()
+	view_info.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	view_info.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	view_info.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	view_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	view_info.add_theme_font_size_override("font_size", 20)
+	view_info.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	view_info.add_theme_constant_override("outline_size", 8)
+	view_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view_info.visible = false
+	root.add_child(view_info)
 
 	joy_hint = _JoyHint.new()
 	joy_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
@@ -735,6 +754,27 @@ func _fit_bottom() -> void:
 		legend.offset_top = legend.offset_bottom - 130.0
 
 
+func set_view_frame(kind: String) -> void:
+	view_frame.visible = kind != ""
+	view_info.visible = kind != ""
+	view_frame.set("mode", kind)
+	view_frame.queue_redraw()
+
+
+func set_view_info(o, target) -> void:
+	var t: String = o.label_text()
+	if target != null:
+		t += "  -  cible : " + D.ENNEMIS[target.kind]["nom"]
+	elif o.kind == "obs":
+		t += "  -  guide le tir de la tourelle"
+	else:
+		t += "  -  aucune cible visible"
+	t += "\n(touchez de nouveau « Vue de l'ouvrage » pour changer)"
+	view_info.text = t
+	view_info.offset_bottom = bottom_scroll.offset_top - 14.0
+	view_info.offset_top = view_info.offset_bottom - 60.0
+
+
 func set_pause(v: bool) -> void:
 	if pause_label == null:
 		pause_label = Label.new()
@@ -772,6 +812,9 @@ func bottom_assault(contre := false) -> void:
 	vc.add_theme_stylebox_override("normal", _sb(Color(0.55, 0.16, 0.12, 0.92), 12))
 	bottom.add_child(vc)
 	bottom.add_child(_btn("Ennemi suivant", func(): action.emit("combat_next", ""), Vector2(190, 64)))
+	var vo := _btn("Vue de l'ouvrage", func(): action.emit("vue_ouvrage", ""), Vector2(200, 64))
+	vo.add_theme_stylebox_override("normal", _sb(Color(0.30, 0.30, 0.32, 0.92), 12))
+	bottom.add_child(vo)
 	if contre:
 		var cb := _btn("Contre-attaque", func(): action.emit("contre", ""), Vector2(200, 64))
 		cb.add_theme_stylebox_override("normal", _sb(Color(0.20, 0.30, 0.55, 0.92), 12))
@@ -919,6 +962,55 @@ class _JoyHint extends Control:
 		draw_circle(c, 30.0, Color(1, 1, 1, 0.16))
 		var f := ThemeDB.fallback_font
 		draw_string(f, Vector2(c.x - 60, c.y + 100), "Marcher", HORIZONTAL_ALIGNMENT_CENTER, 120, 18, Color(1, 1, 1, 0.55))
+
+
+## Cadre de la vue intérieure : créneau, cloche à fentes ou périscope.
+class _ViewFrame extends Control:
+	var mode := ""
+
+	func _draw() -> void:
+		var s := size
+		var dark := Color(0.06, 0.06, 0.05, 0.96)
+		var edge := Color(0.25, 0.25, 0.22, 1.0)
+		match mode:
+			"mg", "ac":
+				# créneau : fente horizontale évasée dans le béton
+				var h: float = s.y * (0.30 if mode == "mg" else 0.36)
+				var w: float = s.x * 0.92
+				var r := Rect2((s.x - w) * 0.5, s.y * 0.40 - h * 0.5, w, h)
+				draw_rect(Rect2(0, 0, s.x, r.position.y), dark)
+				draw_rect(Rect2(0, r.end.y, s.x, s.y - r.end.y), dark)
+				draw_rect(Rect2(0, r.position.y, r.position.x, h), dark)
+				draw_rect(Rect2(r.end.x, r.position.y, s.x - r.end.x, h), dark)
+				draw_rect(r, edge, false, 6.0)
+				draw_line(Vector2(s.x * 0.5 - 18, s.y * 0.40), Vector2(s.x * 0.5 + 18, s.y * 0.40), Color(1, 0.9, 0.5, 0.7), 2.0)
+				draw_line(Vector2(s.x * 0.5, s.y * 0.40 - 18), Vector2(s.x * 0.5, s.y * 0.40 + 18), Color(1, 0.9, 0.5, 0.7), 2.0)
+			"obs", "dca":
+				# cloche : fente étroite dans l'acier
+				var h2: float = s.y * 0.18
+				var y0: float = s.y * 0.40 - h2 * 0.5
+				draw_rect(Rect2(0, 0, s.x, y0), dark)
+				draw_rect(Rect2(0, y0 + h2, s.x, s.y - y0 - h2), dark)
+				draw_rect(Rect2(0, y0, s.x * 0.04, h2), dark)
+				draw_rect(Rect2(s.x * 0.96, y0, s.x * 0.04, h2), dark)
+				draw_rect(Rect2(s.x * 0.04, y0, s.x * 0.92, h2), edge, false, 5.0)
+			"art":
+				# périscope de tourelle : deux oculaires
+				var c := Vector2(s.x * 0.5, s.y * 0.42)
+				var rr: float = min(s.x * 0.22, s.y * 0.34)
+				var pts := PackedVector2Array()
+				for k in 64:
+					var a := TAU * k / 63.0
+					pts.append(Vector2(c.x + cos(a) * rr * 1.8, c.y + sin(a) * rr))
+				var outer := PackedVector2Array([Vector2(0, 0), Vector2(s.x, 0), Vector2(s.x, s.y), Vector2(0, s.y)])
+				draw_rect(Rect2(0, 0, s.x, c.y - rr), dark)
+				draw_rect(Rect2(0, c.y + rr, s.x, s.y - c.y - rr), dark)
+				draw_rect(Rect2(0, c.y - rr, c.x - rr * 1.8, rr * 2.0), dark)
+				draw_rect(Rect2(c.x + rr * 1.8, c.y - rr, s.x, rr * 2.0), dark)
+				draw_polyline(pts, edge, 6.0)
+				draw_line(Vector2(c.x - rr, c.y), Vector2(c.x + rr, c.y), Color(1, 0.9, 0.5, 0.7), 2.0)
+				for k in range(-3, 4):
+					draw_line(Vector2(c.x + k * rr * 0.3, c.y - 8), Vector2(c.x + k * rr * 0.3, c.y + 8), Color(1, 0.9, 0.5, 0.7), 2.0)
 
 
 class _Vignette extends Control:
