@@ -1449,7 +1449,7 @@ func _assaut_step(delta: float) -> void:
 					e.seen = true
 					break
 		if e.kind == "assaut" and e.assault_target == null:
-			var bd := 55.0
+			var bd := 45.0
 			for o in ouvrages:
 				if o.detruit or o.is_obstacle():
 					continue
@@ -1566,7 +1566,7 @@ func _assaut_step(delta: float) -> void:
 			if bd < 22.0:
 				dmg *= 4.0 # assaut au contact : grenades, charges
 				if e.kind == "assaut" and bd < 9.0:
-					dmg = 18.0 * period # charges explosives, lance-flammes
+					dmg = 12.0 * period # charges explosives, lance-flammes
 				if not stats["contact"].has(best.label_text()):
 					stats["contact"].append(best.label_text())
 			if best.camo:

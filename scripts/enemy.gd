@@ -309,11 +309,23 @@ func damage(amount: float) -> void:
 		var alive := int(ceil(max(hp, 0.0) / hp_max * soldiers.size()))
 		for k in soldiers.size():
 			var s: Node3D = soldiers[k]
-			if k >= alive and s.visible:
-				s.rotation.x = -PI * 0.5
-				s.position.y = 0.3
+			if k >= alive and not s.has_meta("mort"):
+				_kill_soldier(s)
 	if hp <= 0.0:
 		dead = true
+
+
+## Un soldat tombé reste sur place : il quitte le groupe qui continue d'avancer.
+func _kill_soldier(s: Node3D) -> void:
+	s.set_meta("mort", true)
+	var gp := s.global_position
+	var yaw := s.global_rotation.y
+	s.reparent(terrain, false)
+	s.global_position = Vector3(gp.x, terrain.walk_height(gp.x, gp.z) + 0.3, gp.z)
+	s.rotation = Vector3(-PI * 0.5, yaw, 0)
+	if s.has_method("animate"):
+		s.animate(0.0, 0.0)
+	get_tree().create_timer(30.0).timeout.connect(s.queue_free)
 
 
 func is_squad() -> bool:
@@ -436,5 +448,5 @@ func _anim(dt: float, amount: float) -> void:
 	walk_t += dt
 	for k in soldiers.size():
 		var s: Node3D = soldiers[k]
-		if s.rotation.x == 0.0:
+		if not s.has_meta("mort"):
 			s.animate(walk_t + k * 1.3, amount if block_timer <= 0.0 else 0.0)
